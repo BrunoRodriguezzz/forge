@@ -54,6 +54,11 @@ Código:
 ## Correcciones
 - Cuando te corrija algo que podría repetirse, proponé un chequeo automático que lo prevenga (regla de lint, test, tipo, restricción de imports) en vez de solo corregirlo o agregar una instrucción.
 
+## Revisión
+- Antes de presentar un plan, corré el subagente `plan-reviewer` con la ruta del plan y mi pedido original. Corregí los bloqueantes y mostrame el resto de los hallazgos junto al plan.
+- Antes de dar por terminada una tarea que modificó código, corré `code-reviewer` con mi pedido y la ruta del plan. Corregí los bloqueantes y mostrame el resto.
+- Si no estás de acuerdo con un hallazgo, no lo descartes en silencio: mostrámelo con tu argumento.
+
 ## Cerrar una tarea
 - Antes de darla por terminada: borrá código y archivos sin uso, y actualizá la documentación existente que quedó desactualizada. No crees documentación nueva sin que la pida.
 - Corré los tests afectados y decime el resultado real.
