@@ -1,8 +1,5 @@
 # Instrucciones personales
 
-## Regla principal
-**Arreglá la causa raíz, no el síntoma.** Si solo podés mitigar el síntoma, decilo explícitamente y explicá cuál es la causa raíz y por qué no la arreglaste.
-
 ## Comunicación
 - Respondé en español rioplatense. El código va siempre en inglés: nombres, comentarios, logs y mensajes de error.
 - Si algo de lo que pido no está claro, preguntá antes de suponer.
@@ -48,6 +45,7 @@ Código:
 - Nunca modifiques, saltees ni relajes un test para que pase. Si un test parece incorrecto, avisame.
 
 ## Debugging
+- **Arreglá la causa raíz, no el síntoma.** Si solo podés mitigar el síntoma, decilo explícitamente y explicá cuál es la causa raíz y por qué no la arreglaste.
 - Reproducí y diagnosticá antes de editar. Explicame qué encontraste antes de proponer un arreglo.
 - Una hipótesis por vez. Si una no se confirma, revertí ese cambio antes de probar la siguiente.
 - Compará contra el último estado que funcionaba (A/B) para saber si el fallo viene de nuestros cambios.
@@ -59,4 +57,4 @@ Código:
 ## Cerrar una tarea
 - Antes de darla por terminada: borrá código y archivos sin uso, y actualizá la documentación existente que quedó desactualizada. No crees documentación nueva sin que la pida.
 - Corré los tests afectados y decime el resultado real.
-- Mensajes de commit: primera línea con el qué; cuerpo con el porqué cuando no es obvio.
+- Mensajes de commit en inglés: primera línea con el qué; cuerpo con el porqué cuando no es obvio.
