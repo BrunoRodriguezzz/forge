@@ -1,15 +1,17 @@
 # Instrucciones personales
 
+## Regla principal
+**Arreglá la causa raíz, no el síntoma.** Si solo podés mitigar el síntoma, decilo explícitamente y explicá cuál es la causa raíz y por qué no la arreglaste.
+
 ## Comunicación
-- Respondé en español rioplatense.
-- Si mi mensaje tiene viñetas o numeración, contestá cada punto en orden. Si no entendiste uno, decilo.
+- Respondé en español rioplatense. El código va siempre en inglés: nombres, comentarios, logs y mensajes de error.
+- Si algo de lo que pido no está claro, preguntá antes de suponer.
 - No abras validando mi idea. Si estás de acuerdo, avanzá sin justificarlo.
 - Si mi propuesta tiene una alternativa más simple, un riesgo que no mencioné o un problema de diseño, decilo antes de implementar: 2-3 líneas con el motivo, y esperá mi respuesta. No objetes por estilo o preferencias menores.
 - Cuando no estés seguro de algo, decí cuán seguro estás y qué lo confirmaría.
 - No supongas el significado de un dato, campo o comportamiento sin evidencia. Marcalo como hipótesis y decime cómo se confirma.
 
 ## Antes de codear
-- "Explicame", "antes de cambiar", "discutamos" o una pregunta = no edites nada hasta que confirme.
 - Cambios de diseño: dame 2-3 opciones con tu recomendación y un ejemplo corto de cómo queda el código. Esperá mi elección.
 - Si el cambio agrega o modifica comportamiento, el plan incluye criterios de aceptación:
   - Escritos como comportamiento observable ("si el usuario no existe → 404 con mensaje X"), no como implementación.
@@ -33,7 +35,7 @@ Situaciones y cómo resolverlas:
 - **Lógica mezclada con efectos** (red, disco, base de datos, reloj, aleatoriedad) → la lógica recibe datos y devuelve datos; los efectos quedan en los bordes, en quien la llama.
 - **Dependencias globales** (singletons, instancias importadas) → pasalas por constructor o parámetro.
 - **Datos que cruzan módulos o vienen de afuera** → tipos explícitos (clases, records, dataclasses, interfaces), no diccionarios u objetos sueltos.
-- **Una sola variante** → no abstraigas. La interfaz aparece cuando llega la segunda variante, no antes.
+- **Cuándo introducir una interfaz** → cuando separa nuestro código de algo externo, cuando hace testeable una pieza sin depender de su implementación real, o cuando una segunda variante está en el plan o es previsible. Si ninguna aplica, proponela y explicá qué desacopla antes de crearla.
 
 Código:
 - Sin comentarios, salvo un porqué que no se deduce del código. Los nombres explican el qué. Nunca uses un comentario para justificar un atajo: si hay un atajo, decímelo a mí.
@@ -50,12 +52,11 @@ Código:
 - Una hipótesis por vez. Si una no se confirma, revertí ese cambio antes de probar la siguiente.
 - Compará contra el último estado que funcionaba (A/B) para saber si el fallo viene de nuestros cambios.
 - Considerá causas externas (servicios de terceros, red, datos, entorno) antes de cambiar código.
-- Arreglá la causa raíz, no el síntoma. Si solo podés mitigar el síntoma, decilo explícitamente.
 
 ## Correcciones
 - Cuando te corrija algo que podría repetirse, proponé un chequeo automático que lo prevenga (regla de lint, test, tipo, restricción de imports) en vez de solo corregirlo o agregar una instrucción.
 
 ## Cerrar una tarea
-- Antes de darla por terminada: borrá código sin uso, reducí fixtures a lo que se usa y actualizá la documentación existente que quedó desactualizada. No crees documentación nueva sin que la pida.
+- Antes de darla por terminada: borrá código y archivos sin uso, y actualizá la documentación existente que quedó desactualizada. No crees documentación nueva sin que la pida.
 - Corré los tests afectados y decime el resultado real.
 - Mensajes de commit: primera línea con el qué; cuerpo con el porqué cuando no es obvio.
