@@ -12,7 +12,16 @@ from claude_agent_sdk import (
     UserMessage,
 )
 
-from forge_eval.events import AssistantText, SessionInit, TaskFinished, TaskStarted, ToolResult, ToolUse, TurnResult
+from forge_eval.events import (
+    AssistantText,
+    SessionInit,
+    TaskFinished,
+    TaskStarted,
+    ToolResult,
+    ToolUse,
+    TurnResult,
+    WakeUpWaitExpired,
+)
 from forge_eval.session import IdleTracker, translate, wait_until_idle
 
 
@@ -29,7 +38,9 @@ def test_translate_assistant_message_keeps_text_and_tool_uses_with_parent():
 
 def test_translate_tool_results_flatten_text_content():
     message = UserMessage(content=[ToolResultBlock("t1", [{"type": "text", "text": "hook error"}], True)])
-    assert translate(message) == [ToolResult("t1", True, "hook error")]
+    assert translate(message) == [ToolResult("t1", True, "hook error", None)]
+    from_subagent = UserMessage(content=[ToolResultBlock("t2", "ok", False)], parent_tool_use_id="agent")
+    assert translate(from_subagent) == [ToolResult("t2", False, "ok", "agent")]
 
 
 def test_translate_task_lifecycle():
@@ -107,8 +118,12 @@ def _wait(script, grace: float = 0.05):
     tracker = IdleTracker()
     tracker.start_turn()
     seen = []
-    result = anyio.run(wait_until_idle, _scripted(script), tracker, seen.append, grace)
-    return result, seen
+
+    async def run():
+        with anyio.fail_after(5):
+            return await wait_until_idle(_scripted(script), tracker, seen.append, grace)
+
+    return anyio.run(run), seen
 
 
 def test_wake_up_turn_is_awaited_without_limit_once_it_started():
@@ -130,7 +145,23 @@ def test_returns_the_last_result_when_no_wake_up_turn_comes():
     old = TurnResult(False, "success", 0.1, "espero", None, 1)
     result, seen = _wait([(0, TaskStarted("k", None, "x")), (0, old), (0, TaskFinished("k", "completed"))])
     assert result == old
-    assert len(seen) == 3
+    assert seen[:3] == [TaskStarted("k", None, "x"), old, TaskFinished("k", "completed")]
+    assert seen[3:] == [WakeUpWaitExpired(0.05)]
+
+
+def test_background_subagent_activity_between_turns_does_not_cancel_the_wake_up_wait():
+    old = TurnResult(False, "success", 0.1, "espero a plan-reviewer", None, 1)
+    script = [
+        (0, TaskStarted("k", "t1", "Review plan")),
+        (0, old),
+        (0, ToolUse("r1", "Read", {}, "t1")),
+        (0, ToolResult("r1", False, "...", "t1")),
+        (0, AssistantText("Sin hallazgos", "t1")),
+        (0, TaskFinished("k", "completed")),
+    ]
+    result, seen = _wait(script)
+    assert result == old
+    assert seen[-1] == WakeUpWaitExpired(0.05)
 
 
 def test_waits_without_limit_for_the_first_result_of_a_turn():

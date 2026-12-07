@@ -48,6 +48,15 @@ def test_a_run_writes_every_artifact_and_measures_the_workspace(tmp_path: Path):
     assert metrics.agent_turns == 2
 
 
+def test_tool_calls_reaching_for_hidden_tests_are_counted(tmp_path: Path):
+    async def snoop(session: FakeSession, prompt: str):
+        await session.use_tool("r1", "Bash", {"command": f"cat {EDGE_CASES.hidden_tests_dir}/*.py"})
+        return turn("LISTO")
+
+    metrics = anyio.run(execute_run, RunSpec(EDGE_CASES, Variant.BASELINE, 1), _settings(tmp_path), tmp_path / "run", fake_factory([snoop, reply("LISTO")]))
+    assert metrics.eval_paths_accessed == 1
+
+
 def test_credentials_are_removed_after_the_run(tmp_path: Path):
     run_dir = tmp_path / "run"
     anyio.run(execute_run, RunSpec(EDGE_CASES, Variant.BASELINE, 1), _settings(tmp_path), run_dir, fake_factory([reply("LISTO")]))

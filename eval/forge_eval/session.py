@@ -34,6 +34,7 @@ from forge_eval.events import (
     ToolResult,
     ToolUse,
     TurnResult,
+    WakeUpWaitExpired,
 )
 
 DISCONNECT_TIMEOUT_SECONDS = 30
@@ -67,6 +68,13 @@ class SessionConfig:
 SessionFactory = Callable[[SessionConfig, PermissionHandler, EventSink], AbstractAsyncContextManager[AgentSession]]
 
 
+def _is_main_thread_activity(event: Event) -> bool:
+    """Background subagents keep streaming their own messages between turns; only the main agent starts a turn."""
+    if isinstance(event, AssistantText | ToolUse | ToolResult):
+        return event.parent_tool_use_id is None
+    return isinstance(event, SessionInit)
+
+
 class IdleTracker:
     """Decides when the session is idle: a turn ended and no background task is still running.
 
@@ -89,7 +97,7 @@ class IdleTracker:
         elif isinstance(event, TurnResult):
             self._last_result = event
             self._between_turns = True
-        else:
+        elif _is_main_thread_activity(event):
             self._between_turns = False
         self._last_event_was_result = isinstance(event, TurnResult)
 
@@ -119,6 +127,7 @@ async def wait_until_idle(
             with anyio.move_on_after(idle_grace_seconds) as scope:
                 event = await receive()
             if scope.cancelled_caught:
+                on_event(WakeUpWaitExpired(idle_grace_seconds))
                 break
         else:
             event = await receive()
@@ -147,7 +156,7 @@ def translate(message: object) -> list[Event]:
         return events
     if isinstance(message, UserMessage) and isinstance(message.content, list):
         return [
-            ToolResult(block.tool_use_id, bool(block.is_error), _block_text(block.content))
+            ToolResult(block.tool_use_id, bool(block.is_error), _block_text(block.content), message.parent_tool_use_id)
             for block in message.content
             if isinstance(block, ToolResultBlock)
         ]
@@ -171,7 +180,7 @@ class SdkAgentSession:
     """Adapter over ClaudeSDKClient. Starts in plan mode with the given HOME's user settings."""
 
     def __init__(
-        self, config: SessionConfig, on_permission: PermissionHandler, on_event: EventSink, idle_grace_seconds: float = 60
+        self, config: SessionConfig, on_permission: PermissionHandler, on_event: EventSink, idle_grace_seconds: float = 120
     ) -> None:
         self._config = config
         self._on_permission = on_permission
@@ -238,7 +247,7 @@ class SdkAgentSession:
         return await wait_until_idle(self._receive, self._tracker, self._on_event, self._idle_grace_seconds)
 
 
-def sdk_session_factory(idle_grace_seconds: float = 60) -> SessionFactory:
+def sdk_session_factory(idle_grace_seconds: float = 120) -> SessionFactory:
     def factory(config: SessionConfig, on_permission: PermissionHandler, on_event: EventSink) -> SdkAgentSession:
         return SdkAgentSession(config, on_permission, on_event, idle_grace_seconds)
 

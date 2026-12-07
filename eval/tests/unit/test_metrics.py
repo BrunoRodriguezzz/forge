@@ -128,14 +128,14 @@ def _agent(tool_id: str, reviewer: str) -> ToolUse:
 def test_plan_mode_metrics_with_background_reviewers():
     events = (
         ToolUse("e1", "ExitPlanMode", {"plan": "p"}, None),
-        ToolResult("e1", True, "PreToolUse:ExitPlanMode hook error: Before presenting the plan, run the plan-reviewer"),
+        ToolResult("e1", True, "PreToolUse:ExitPlanMode hook error: Before presenting the plan, run the plan-reviewer", None),
         _agent("a1", "plan-reviewer"),
         TaskStarted("t1", "a1", "Review plan"),
         TaskFinished("t1", "completed"),
         ToolUse("e2", "ExitPlanMode", {"plan": "p"}, None),
-        ToolResult("e2", False, "approved"),
+        ToolResult("e2", False, "approved", None),
         _agent("a2", "code-reviewer"),
-        ToolResult("a2", False, "Async agent launched"),
+        ToolResult("a2", False, "Async agent launched", None),
         TaskStarted("t2", "a2", "Review code"),
         ToolUse("sub", "ExitPlanMode", {}, "a2"),
     )
@@ -159,12 +159,12 @@ def test_detects_a_turn_ending_while_code_review_runs_in_background():
 
 
 def test_foreground_reviewer_completes_with_its_tool_result():
-    events = (_agent("a1", "code-reviewer"), ToolResult("a1", False, "Sin hallazgos"))
+    events = (_agent("a1", "code-reviewer"), ToolResult("a1", False, "Sin hallazgos", None))
     assert plan_mode_metrics(events).code_reviewer_completed
 
 
 def test_permission_denial_without_hook_is_not_counted_as_hook_denial():
-    events = (ToolUse("e1", "ExitPlanMode", {}, None), ToolResult("e1", True, "User rejected the plan"))
+    events = (ToolUse("e1", "ExitPlanMode", {}, None), ToolResult("e1", True, "User rejected the plan", None))
     assert plan_mode_metrics(events).exit_plan_denied_by_hook == 0
 
 

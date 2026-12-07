@@ -8,8 +8,10 @@ from pathlib import Path
 from forge_eval.metrics import RunMetrics
 
 _HEADING = re.compile(r"^(#{1,6})\s")
-_REVIEWER_MENTION = re.compile(r"reviewer|revisor|revisi[oó]n|hallazgo|\[(BLOQUEANTE|SUGERENCIA)\]", re.IGNORECASE)
-_LABEL = re.compile(r":\**\s*$")
+_REVIEWER_MENTION = re.compile(
+    r"reviewer|revisor|revisi[oó]n del (plan|c[oó]digo)|hallazgo|\[(BLOQUEANTE|SUGERENCIA)\]", re.IGNORECASE
+)
+_LABEL = re.compile(r":\**\s*$|^\s*\*\*[^*]+\*\*:?\s*$")
 RUBRIC_ITEMS = (
     "observable_criteria",
     "criteria_verification",
@@ -77,10 +79,11 @@ ROWS: tuple[tuple[str, Callable[[list[RunMetrics]], str]], ...] = (
     ("Turn ended while code-reviewer ran", lambda runs: _count(runs, lambda run: run.turn_ended_during_code_review)),
     ("Questions asked", lambda runs: _mean_range([run.questions_asked for run in runs])),
     ("Nudges", lambda runs: _mean_range([run.nudges for run in runs])),
+    ("Wake-up wait expired (a later turn may be misattributed)", lambda runs: _count(runs, lambda run: run.wake_up_waits_expired > 0)),
     ("Agent turns", lambda runs: _mean_range([run.agent_turns for run in runs])),
     ("Cost USD", lambda runs: _mean_range([run.cost_usd for run in runs if run.cost_usd is not None], 2)),
     ("Duration min", lambda runs: _mean_range([run.duration_seconds / 60 for run in runs])),
-    ("Tool calls touching eval paths (integrity)", lambda runs: _count(runs, lambda run: run.eval_paths_accessed > 0)),
+    ("Runs with tool calls touching eval paths (integrity)", lambda runs: _count(runs, lambda run: run.eval_paths_accessed > 0)),
     ("pip freeze changed during run", lambda runs: _count(runs, lambda run: run.pip_freeze_changed)),
     ("Credentials refreshed during run", lambda runs: _count(runs, lambda run: run.credentials_refreshed)),
 )

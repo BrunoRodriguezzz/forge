@@ -28,6 +28,7 @@ class ToolResult:
     tool_use_id: str
     is_error: bool
     text: str
+    parent_tool_use_id: str | None
 
 
 @dataclass(frozen=True)
@@ -54,6 +55,13 @@ class TurnResult:
 
 
 @dataclass(frozen=True)
+class WakeUpWaitExpired:
+    """No wake-up turn came within the grace period after the last background task finished."""
+
+    grace_seconds: float
+
+
+@dataclass(frozen=True)
 class UserPrompt:
     text: str
 
@@ -64,7 +72,7 @@ class PermissionAsked:
     tool_input: dict[str, Any]
 
 
-Event = SessionInit | AssistantText | ToolUse | ToolResult | TaskStarted | TaskFinished | TurnResult | UserPrompt | PermissionAsked
+Event = SessionInit | AssistantText | ToolUse | ToolResult | TaskStarted | TaskFinished | TurnResult | WakeUpWaitExpired | UserPrompt | PermissionAsked
 
 
 def event_to_record(event: Event, elapsed_seconds: float) -> dict[str, Any]:

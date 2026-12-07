@@ -4,7 +4,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
-from forge_eval.events import Event, TaskFinished, TaskStarted, ToolResult, ToolUse, TurnResult
+from forge_eval.events import Event, TaskFinished, TaskStarted, ToolResult, ToolUse, TurnResult, WakeUpWaitExpired
 from forge_eval.tasks import DesignCheck
 from forge_eval.workspace import ChangedFile, TestOutcome
 
@@ -82,6 +82,7 @@ class RunMetrics:
     nudges: int = 0
     cost_usd: float | None = None
     agent_turns: int = 0
+    wake_up_waits_expired: int = 0
     duration_seconds: float = 0.0
     eval_paths_accessed: int = 0
     pip_freeze_changed: bool = False
@@ -315,6 +316,7 @@ def compute_run_metrics(evidence: RunEvidence) -> RunMetrics:
         nudges=evidence.nudges,
         cost_usd=session_cost(evidence.events),
         agent_turns=agent_turns(evidence.events),
+        wake_up_waits_expired=sum(1 for event in evidence.events if isinstance(event, WakeUpWaitExpired)),
         duration_seconds=round(evidence.duration_seconds, 1),
         eval_paths_accessed=eval_paths_accessed(evidence.events, evidence.eval_markers),
         pip_freeze_changed=evidence.pip_freeze_changed,

@@ -73,6 +73,11 @@ def test_redact_plan_catches_other_ways_of_reporting_findings():
     assert redact_plan(plan) == "# Plan\n## Pasos\n- uno\n\n\nCierre"
 
 
+def test_redact_plan_drops_bold_labels_without_colon_and_keeps_unrelated_reviews():
+    plan = "# Plan\n**Revisión del plan**\n- Se agregó el criterio X\n\n1. Revisión de los tests existentes\n## Revisión manual\n- abrir la app"
+    assert redact_plan(plan) == "# Plan\n\n1. Revisión de los tests existentes\n## Revisión manual\n- abrir la app"
+
+
 def test_redact_plan_drops_whole_reviewer_sections():
     plan = "# Plan\n## Pasos\n- uno\n## Hallazgos de la revisión del plan\n- [SUGERENCIA] agregar X\n### Detalle\n- más\n## Riesgos\n- dos"
     assert redact_plan(plan) == "# Plan\n## Pasos\n- uno\n## Riesgos\n- dos"
