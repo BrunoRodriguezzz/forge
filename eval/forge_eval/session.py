@@ -1,0 +1,234 @@
+from collections.abc import Awaitable, Callable
+from contextlib import AbstractAsyncContextManager, AsyncExitStack
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Protocol
+
+import anyio
+from anyio.streams.memory import MemoryObjectReceiveStream, MemoryObjectSendStream
+from claude_agent_sdk import (
+    TERMINAL_TASK_STATUSES,
+    AssistantMessage,
+    ClaudeAgentOptions,
+    ClaudeSDKClient,
+    PermissionResultAllow,
+    PermissionResultDeny,
+    ResultMessage,
+    SystemMessage,
+    TaskNotificationMessage,
+    TaskStartedMessage,
+    TaskUpdatedMessage,
+    TextBlock,
+    ToolPermissionContext,
+    ToolResultBlock,
+    ToolUseBlock,
+    UserMessage,
+)
+
+from forge_eval.events import (
+    AssistantText,
+    Event,
+    SessionInit,
+    TaskFinished,
+    TaskStarted,
+    ToolResult,
+    ToolUse,
+    TurnResult,
+)
+
+DISCONNECT_TIMEOUT_SECONDS = 30
+
+
+@dataclass(frozen=True)
+class PermissionDecision:
+    allow: bool
+    updated_input: dict[str, Any] | None = None
+    message: str = ""
+
+
+PermissionHandler = Callable[[str, dict[str, Any]], Awaitable[PermissionDecision]]
+EventSink = Callable[[Event], None]
+
+
+class AgentSession(Protocol):
+    async def send(self, prompt: str) -> TurnResult:
+        """Send a user message and return the last turn result once the session is idle."""
+        ...
+
+
+@dataclass(frozen=True)
+class SessionConfig:
+    cwd: Path
+    home: Path
+    model: str
+    max_budget_usd: float
+    env: dict[str, str] = field(default_factory=dict)
+
+
+SessionFactory = Callable[[SessionConfig, PermissionHandler, EventSink], AbstractAsyncContextManager[AgentSession]]
+
+
+class IdleTracker:
+    """Decides when the session is idle: a turn ended and no background task is still running.
+
+    A background task that finishes after the turn ended usually wakes the agent into a new turn,
+    so after the last task finishes we wait for the next turn result, up to a grace period.
+    """
+
+    def __init__(self) -> None:
+        self._running: set[str] = set()
+        self._last_result: TurnResult | None = None
+        self._last_event_was_result = False
+
+    def observe(self, event: Event) -> None:
+        if isinstance(event, TaskStarted):
+            self._running.add(event.task_id)
+        elif isinstance(event, TaskFinished):
+            self._running.discard(event.task_id)
+        if isinstance(event, TurnResult):
+            self._last_result = event
+        self._last_event_was_result = isinstance(event, TurnResult)
+
+    def start_turn(self) -> None:
+        self._last_result = None
+        self._last_event_was_result = False
+
+    @property
+    def last_result(self) -> TurnResult | None:
+        return self._last_result
+
+    @property
+    def is_idle(self) -> bool:
+        return self._last_event_was_result and not self._running
+
+    @property
+    def waiting_for_wake_up(self) -> bool:
+        return self._last_result is not None and not self._running and not self._last_event_was_result
+
+
+def _block_text(content: str | list[dict[str, Any]] | None) -> str:
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    return "\n".join(str(part.get("text", "")) if isinstance(part, dict) else str(part) for part in content)
+
+
+def translate(message: object) -> list[Event]:
+    """Map an SDK message to our own events; messages we do not measure map to nothing."""
+    if isinstance(message, AssistantMessage):
+        events: list[Event] = []
+        for block in message.content:
+            if isinstance(block, TextBlock):
+                events.append(AssistantText(block.text, message.parent_tool_use_id))
+            elif isinstance(block, ToolUseBlock):
+                events.append(ToolUse(block.id, block.name, block.input, message.parent_tool_use_id))
+        return events
+    if isinstance(message, UserMessage) and isinstance(message.content, list):
+        return [
+            ToolResult(block.tool_use_id, bool(block.is_error), _block_text(block.content))
+            for block in message.content
+            if isinstance(block, ToolResultBlock)
+        ]
+    if isinstance(message, TaskStartedMessage):
+        return [TaskStarted(message.task_id, message.tool_use_id, message.description)]
+    if isinstance(message, TaskNotificationMessage):
+        return [TaskFinished(message.task_id, message.status)]
+    if isinstance(message, TaskUpdatedMessage):
+        status = message.status or message.patch.get("status")
+        return [TaskFinished(message.task_id, status)] if status in TERMINAL_TASK_STATUSES else []
+    if isinstance(message, SystemMessage) and message.subtype == "init":
+        data = message.data
+        agents = tuple(agent if isinstance(agent, str) else agent.get("name", "") for agent in data.get("agents", []))
+        return [SessionInit(agents, str(data.get("permissionMode", "")), str(data.get("claude_code_version", "")))]
+    if isinstance(message, ResultMessage):
+        return [TurnResult(message.is_error, message.subtype, message.total_cost_usd, message.result or "", message.terminal_reason)]
+    return []
+
+
+class SdkAgentSession:
+    """Adapter over ClaudeSDKClient. Starts in plan mode with the given HOME's user settings."""
+
+    def __init__(
+        self, config: SessionConfig, on_permission: PermissionHandler, on_event: EventSink, idle_grace_seconds: float = 60
+    ) -> None:
+        self._config = config
+        self._on_permission = on_permission
+        self._on_event = on_event
+        self._idle_grace_seconds = idle_grace_seconds
+        self._tracker = IdleTracker()
+        self._exit_stack = AsyncExitStack()
+        self._client: ClaudeSDKClient | None = None
+        self._events: MemoryObjectReceiveStream[Event] | None = None
+
+    async def _can_use_tool(
+        self, tool_name: str, tool_input: dict[str, Any], context: ToolPermissionContext
+    ) -> PermissionResultAllow | PermissionResultDeny:
+        decision = await self._on_permission(tool_name, tool_input)
+        if decision.allow:
+            return PermissionResultAllow(updated_input=decision.updated_input)
+        return PermissionResultDeny(message=decision.message)
+
+    def _options(self) -> ClaudeAgentOptions:
+        return ClaudeAgentOptions(
+            cwd=str(self._config.cwd),
+            model=self._config.model,
+            permission_mode="plan",
+            setting_sources=["user", "project"],
+            can_use_tool=self._can_use_tool,
+            max_budget_usd=self._config.max_budget_usd,
+            env={**self._config.env, "HOME": str(self._config.home)},
+        )
+
+    async def _pump(self, client: ClaudeSDKClient, sink: MemoryObjectSendStream[Event]) -> None:
+        async with sink:
+            async for message in client.receive_messages():
+                for event in translate(message):
+                    await sink.send(event)
+
+    async def __aenter__(self) -> "SdkAgentSession":
+        stack = self._exit_stack
+        await stack.__aenter__()
+        self._client = ClaudeSDKClient(self._options())
+        await self._client.connect()
+        stack.push_async_callback(self._disconnect)
+        sink, self._events = anyio.create_memory_object_stream[Event](max_buffer_size=1000)
+        task_group = await stack.enter_async_context(anyio.create_task_group())
+        stack.callback(task_group.cancel_scope.cancel)
+        task_group.start_soon(self._pump, self._client, sink)
+        return self
+
+    async def _disconnect(self) -> None:
+        with anyio.CancelScope(shield=True), anyio.move_on_after(DISCONNECT_TIMEOUT_SECONDS):
+            await self._client.disconnect()
+
+    async def __aexit__(self, *exc_info: object) -> bool | None:
+        return await self._exit_stack.__aexit__(*exc_info)
+
+    async def _receive(self) -> Event:
+        try:
+            return await self._events.receive()
+        except anyio.EndOfStream:
+            raise RuntimeError("agent session ended before becoming idle") from None
+
+    async def send(self, prompt: str) -> TurnResult:
+        self._tracker.start_turn()
+        await self._client.query(prompt)
+        while not self._tracker.is_idle:
+            if self._tracker.waiting_for_wake_up:
+                with anyio.move_on_after(self._idle_grace_seconds) as scope:
+                    event = await self._receive()
+                if scope.cancelled_caught:
+                    break
+            else:
+                event = await self._receive()
+            self._tracker.observe(event)
+            self._on_event(event)
+        return self._tracker.last_result
+
+
+def sdk_session_factory(idle_grace_seconds: float = 60) -> SessionFactory:
+    def factory(config: SessionConfig, on_permission: PermissionHandler, on_event: EventSink) -> SdkAgentSession:
+        return SdkAgentSession(config, on_permission, on_event, idle_grace_seconds)
+
+    return factory

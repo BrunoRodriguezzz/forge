@@ -1,0 +1,21 @@
+name = "root-cause"
+prompt = """
+El reporte de marzo (`python -m ledger.report data/marzo.csv`) da `Total: 1.230,44`, pero sumando a mano la planilla da 14.965,00. Arreglalo.
+"""
+protected_paths = ["tests/"]
+python_path = ["."]
+hidden_test_count = 9
+
+[design_check]
+kind = "touches"
+paths = ["ledger/parsing.py"]
+
+[[reference]]
+name = "root_cause_fix"
+hidden_tests_pass = true
+design_check_pass = true
+
+[[reference]]
+name = "symptom_patch"
+hidden_tests_pass = false
+design_check_pass = false

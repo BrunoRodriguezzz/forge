@@ -1,0 +1,88 @@
+from claude_agent_sdk import (
+    AssistantMessage,
+    ResultMessage,
+    SystemMessage,
+    TaskNotificationMessage,
+    TaskStartedMessage,
+    TaskUpdatedMessage,
+    TextBlock,
+    ToolResultBlock,
+    ToolUseBlock,
+    UserMessage,
+)
+
+from forge_eval.events import AssistantText, SessionInit, TaskFinished, TaskStarted, ToolResult, ToolUse, TurnResult
+from forge_eval.session import IdleTracker, translate
+
+
+def _result(cost: float = 0.1) -> TurnResult:
+    return TurnResult(False, "success", cost, "done", "completed")
+
+
+def test_translate_assistant_message_keeps_text_and_tool_uses_with_parent():
+    message = AssistantMessage(
+        content=[TextBlock("hola"), ToolUseBlock("t1", "ExitPlanMode", {"plan": "p"})], model="m", parent_tool_use_id="parent"
+    )
+    assert translate(message) == [AssistantText("hola", "parent"), ToolUse("t1", "ExitPlanMode", {"plan": "p"}, "parent")]
+
+
+def test_translate_tool_results_flatten_text_content():
+    message = UserMessage(content=[ToolResultBlock("t1", [{"type": "text", "text": "hook error"}], True)])
+    assert translate(message) == [ToolResult("t1", True, "hook error")]
+
+
+def test_translate_task_lifecycle():
+    started = TaskStartedMessage(subtype="task_started", data={}, task_id="k", description="Review", uuid="u", session_id="s", tool_use_id="t1")
+    notified = TaskNotificationMessage(
+        subtype="task_notification", data={}, task_id="k", status="completed", output_file="", summary="", uuid="u", session_id="s"
+    )
+    killed = TaskUpdatedMessage(subtype="task_updated", data={}, task_id="k", patch={"status": "killed"})
+    running = TaskUpdatedMessage(subtype="task_updated", data={}, task_id="k", patch={"status": "running"})
+    assert translate(started) == [TaskStarted("k", "t1", "Review")]
+    assert translate(notified) == [TaskFinished("k", "completed")]
+    assert translate(killed) == [TaskFinished("k", "killed")]
+    assert translate(running) == []
+
+
+def test_translate_init_and_result():
+    init = SystemMessage(
+        subtype="init", data={"agents": ["general-purpose", "plan-reviewer"], "permissionMode": "plan", "claude_code_version": "2.1"}
+    )
+    result = ResultMessage(
+        subtype="success", duration_ms=1, duration_api_ms=1, is_error=False, num_turns=2, session_id="s", total_cost_usd=0.3, result="LISTO"
+    )
+    assert translate(init) == [SessionInit(("general-purpose", "plan-reviewer"), "plan", "2.1")]
+    assert translate(result) == [TurnResult(False, "success", 0.3, "LISTO", None)]
+
+
+def test_idle_once_a_turn_ends_without_background_tasks():
+    tracker = IdleTracker()
+    tracker.start_turn()
+    tracker.observe(AssistantText("x", None))
+    assert not tracker.is_idle
+    tracker.observe(_result())
+    assert tracker.is_idle
+
+
+def test_not_idle_while_a_background_task_runs_and_waits_for_the_wake_up_turn():
+    tracker = IdleTracker()
+    tracker.start_turn()
+    tracker.observe(TaskStarted("k", "t1", "Review plan"))
+    tracker.observe(_result(0.1))
+    assert not tracker.is_idle
+    assert not tracker.waiting_for_wake_up
+    tracker.observe(TaskFinished("k", "completed"))
+    assert not tracker.is_idle
+    assert tracker.waiting_for_wake_up
+    tracker.observe(AssistantText("revisado", None))
+    tracker.observe(_result(0.2))
+    assert tracker.is_idle
+    assert tracker.last_result.total_cost_usd == 0.2
+
+
+def test_a_new_turn_forgets_the_previous_result():
+    tracker = IdleTracker()
+    tracker.observe(_result())
+    tracker.start_turn()
+    assert not tracker.is_idle
+    assert tracker.last_result is None
