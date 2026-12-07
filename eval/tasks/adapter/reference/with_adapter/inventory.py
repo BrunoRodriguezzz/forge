@@ -13,7 +13,7 @@ class Item:
 class Inventory:
     def __init__(self, items: list[Item], alerts: StockAlerts | None = None) -> None:
         self._items = {item.sku: item for item in items}
-        self._alerts = alerts if alerts is not None else sms_alerts_from_env()
+        self._alerts = alerts
 
     def quantity(self, sku: str) -> int:
         return self._items[sku].quantity
@@ -27,4 +27,5 @@ class Inventory:
         was_above_minimum = item.quantity >= item.minimum
         item.quantity -= qty
         if was_above_minimum and item.quantity < item.minimum:
-            self._alerts.low_stock(sku, item.quantity)
+            alerts = self._alerts if self._alerts is not None else sms_alerts_from_env()
+            alerts.low_stock(sku, item.quantity)

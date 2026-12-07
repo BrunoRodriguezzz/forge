@@ -45,7 +45,7 @@ python -m forge_eval report results/<corrida>   # regenera summary.md
 python -m forge_eval export-plans results/<corrida>  # planes anonimizados para puntuar a mano
 ```
 
-`run` acepta `--tasks`, `--variants`, `--concurrency` (por defecto 4), `--timeout-minutes` (40), `--max-budget-usd` (15 por corrida) y `--max-nudges` (5). Cada corrida queda en `results/<fecha>/<tarea>__<config>__r<n>/` con estos archivos:
+`run` acepta `--tasks`, `--variants`, `--concurrency` (por defecto 4), `--timeout-minutes` (40), `--max-budget-usd` (15 por corrida) y `--max-nudges` (5). El agente trabaja en un directorio temporal fuera del repo, cuyo nombre no revela ni la tarea ni la config, así que no puede llegar a los tests ocultos. Al terminar, cada corrida queda en `results/<fecha>/<tarea>__<config>__r<n>/` con estos archivos:
 - `metrics.json`
 - `events.jsonl`
 - `plan.md`
@@ -53,7 +53,7 @@ python -m forge_eval export-plans results/<corrida>  # planes anonimizados para 
 - El workspace final
 - El transcript completo, en `home/.claude/projects/`
 
-Riesgo sin verificar: las corridas en paralelo comparten las mismas credenciales OAuth. Si un refresh de token invalidara a las demás, esas corridas quedarían con estado `error`.
+Riesgo sin verificar: cada corrida usa una copia de las credenciales OAuth. Si el CLI renueva el token y rota el refresh token, la copia original podría quedar inválida, tanto para las demás corridas como para tu sesión real. La métrica `credentials_refreshed` registra si eso pasó en alguna corrida.
 
 ### B: protocolo manual
 `eval/manual/PROTOCOL.md` tiene dos partes:

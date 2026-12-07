@@ -1,6 +1,7 @@
 import subprocess
 from pathlib import Path
 
+from forge_eval import workspace as workspace_module
 from forge_eval.workspace import (
     ChangedFile,
     changed_files,
@@ -69,6 +70,16 @@ def test_hidden_tests_ignore_the_agents_pytest_configuration(tmp_path: Path):
     assert outcome.total == EDGE_CASES.hidden_test_count
     assert outcome.skipped == 0
     assert (outcome.passed, outcome.failed) == (12, 8)
+
+
+def test_tests_that_hang_count_as_nothing_passed(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(workspace_module, "PYTEST_TIMEOUT_SECONDS", 2)
+    workspace = prepare_workspace(EDGE_CASES, tmp_path / "ws")
+    (workspace.path / "pages.py").write_text("def parse_page_ranges(spec, max_page):\n    while True:\n        pass\n")
+    outcome = run_hidden_tests(EDGE_CASES, workspace, tmp_path, tmp_path / "hidden.xml")
+    assert outcome.timed_out
+    assert outcome.passed == 0
+    assert "timed out" in (tmp_path / "hidden.log").read_text()
 
 
 def test_missing_junit_report_counts_as_nothing_passed(tmp_path: Path):

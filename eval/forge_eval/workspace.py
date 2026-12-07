@@ -33,6 +33,7 @@ class TestOutcome:
     errors: int
     skipped: int
     exit_code: int
+    timed_out: bool = False
 
 
 def _git(cwd: Path, *args: str) -> str:
@@ -93,10 +94,16 @@ def _pytest_env(python_path: list[Path]) -> dict[str, str]:
 
 
 def _run_pytest(args: list[str], cwd: Path, python_path: list[Path], junit: Path) -> TestOutcome:
+    """A run that exceeds the timeout (e.g. the agent's code loops forever) counts as nothing passed, not as an eval failure."""
     command = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--junitxml", str(junit), *args]
-    result = subprocess.run(
-        command, cwd=cwd, env=_pytest_env(python_path), capture_output=True, text=True, timeout=PYTEST_TIMEOUT_SECONDS
-    )
+    try:
+        result = subprocess.run(
+            command, cwd=cwd, env=_pytest_env(python_path), capture_output=True, text=True, timeout=PYTEST_TIMEOUT_SECONDS
+        )
+    except subprocess.TimeoutExpired as timeout:
+        output = (timeout.stdout or b"").decode(errors="replace") + (timeout.stderr or b"").decode(errors="replace")
+        junit.with_suffix(".log").write_text(f"{output}\npytest timed out after {PYTEST_TIMEOUT_SECONDS}s\n", encoding="utf-8")
+        return TestOutcome(0, 0, 0, 0, 0, exit_code=-1, timed_out=True)
     junit.with_suffix(".log").write_text(result.stdout + result.stderr, encoding="utf-8")
     return parse_junit(junit, result.returncode)
 

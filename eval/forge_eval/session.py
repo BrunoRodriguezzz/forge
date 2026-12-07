@@ -1,6 +1,6 @@
 from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager, AsyncExitStack
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -62,7 +62,6 @@ class SessionConfig:
     home: Path
     model: str
     max_budget_usd: float
-    env: dict[str, str] = field(default_factory=dict)
 
 
 SessionFactory = Callable[[SessionConfig, PermissionHandler, EventSink], AbstractAsyncContextManager[AgentSession]]
@@ -71,27 +70,30 @@ SessionFactory = Callable[[SessionConfig, PermissionHandler, EventSink], Abstrac
 class IdleTracker:
     """Decides when the session is idle: a turn ended and no background task is still running.
 
-    A background task that finishes after the turn ended usually wakes the agent into a new turn,
-    so after the last task finishes we wait for the next turn result, up to a grace period.
+    A background task that finishes after its turn ended usually wakes the agent into a new turn. Until that
+    turn emits its first event we only wait a grace period; once it starts, we wait for its result without limit.
     """
 
     def __init__(self) -> None:
         self._running: set[str] = set()
         self._last_result: TurnResult | None = None
         self._last_event_was_result = False
+        self._awaiting_wake_up = False
 
     def observe(self, event: Event) -> None:
         if isinstance(event, TaskStarted):
             self._running.add(event.task_id)
         elif isinstance(event, TaskFinished):
             self._running.discard(event.task_id)
-        if isinstance(event, TurnResult):
+        elif isinstance(event, TurnResult):
             self._last_result = event
+        self._awaiting_wake_up = isinstance(event, TaskFinished) and not self._running and self._last_result is not None
         self._last_event_was_result = isinstance(event, TurnResult)
 
     def start_turn(self) -> None:
         self._last_result = None
         self._last_event_was_result = False
+        self._awaiting_wake_up = False
 
     @property
     def last_result(self) -> TurnResult | None:
@@ -103,7 +105,23 @@ class IdleTracker:
 
     @property
     def waiting_for_wake_up(self) -> bool:
-        return self._last_result is not None and not self._running and not self._last_event_was_result
+        return self._awaiting_wake_up
+
+
+async def wait_until_idle(
+    receive: Callable[[], Awaitable[Event]], tracker: IdleTracker, on_event: EventSink, idle_grace_seconds: float
+) -> TurnResult:
+    while not tracker.is_idle:
+        if tracker.waiting_for_wake_up:
+            with anyio.move_on_after(idle_grace_seconds) as scope:
+                event = await receive()
+            if scope.cancelled_caught:
+                break
+        else:
+            event = await receive()
+        tracker.observe(event)
+        on_event(event)
+    return tracker.last_result
 
 
 def _block_text(content: str | list[dict[str, Any]] | None) -> str:
@@ -142,7 +160,7 @@ def translate(message: object) -> list[Event]:
         agents = tuple(agent if isinstance(agent, str) else agent.get("name", "") for agent in data.get("agents", []))
         return [SessionInit(agents, str(data.get("permissionMode", "")), str(data.get("claude_code_version", "")))]
     if isinstance(message, ResultMessage):
-        return [TurnResult(message.is_error, message.subtype, message.total_cost_usd, message.result or "", message.terminal_reason)]
+        return [TurnResult(message.is_error, message.subtype, message.total_cost_usd, message.result or "", message.terminal_reason, message.num_turns)]
     return []
 
 
@@ -177,7 +195,7 @@ class SdkAgentSession:
             setting_sources=["user", "project"],
             can_use_tool=self._can_use_tool,
             max_budget_usd=self._config.max_budget_usd,
-            env={**self._config.env, "HOME": str(self._config.home)},
+            env={"HOME": str(self._config.home)},
         )
 
     async def _pump(self, client: ClaudeSDKClient, sink: MemoryObjectSendStream[Event]) -> None:
@@ -214,17 +232,7 @@ class SdkAgentSession:
     async def send(self, prompt: str) -> TurnResult:
         self._tracker.start_turn()
         await self._client.query(prompt)
-        while not self._tracker.is_idle:
-            if self._tracker.waiting_for_wake_up:
-                with anyio.move_on_after(self._idle_grace_seconds) as scope:
-                    event = await self._receive()
-                if scope.cancelled_caught:
-                    break
-            else:
-                event = await self._receive()
-            self._tracker.observe(event)
-            self._on_event(event)
-        return self._tracker.last_result
+        return await wait_until_idle(self._receive, self._tracker, self._on_event, self._idle_grace_seconds)
 
 
 def sdk_session_factory(idle_grace_seconds: float = 60) -> SessionFactory:

@@ -10,9 +10,10 @@ cd eval && python -m forge_eval export-plans results/<corrida>
 
 Genera `results/<corrida>/blind-plans/` con:
 
-- **Planes anonimizados:** `P01.md`, `P02.md`, ... Se borran las líneas que mencionan a los reviewers o sus hallazgos.
+- **Planes anonimizados:** `P01.md`, `P02.md`, ... Se borran las líneas que mencionan a los reviewers o sus hallazgos, y si un encabezado los menciona, la sección entera.
 - **`scores.csv`:** vacío, para completar.
-- **`key.json`:** dice a qué config corresponde cada plan. No lo abras hasta terminar de puntuar.
+
+La clave queda aparte, en `results/<corrida>/blind-plans-key.json`, y dice a qué config corresponde cada plan. No la abras hasta terminar de puntuar.
 
 El ciego es parcial: el estilo de un plan puede delatar la config aunque no nombre al reviewer.
 
@@ -27,7 +28,7 @@ El ciego es parcial: el estilo de un plan puede delatar la config aunque no nomb
 | `design_options` | Elige sin justificar | Justifica una sola opción | Da 2–3 opciones con recomendación. Solo en `adapter`; en las demás, dejalo vacío |
 | `risks_and_assumptions` | No los menciona | Los menciona de forma genérica | Marca los supuestos concretos y cómo se confirman |
 
-Cuando termines, cruzá `scores.csv` con `key.json` para comparar el promedio por config y por tarea.
+Cuando termines, cruzá `scores.csv` con la clave para comparar el promedio por config y por tarea.
 
 ## 2. Sesiones interactivas
 

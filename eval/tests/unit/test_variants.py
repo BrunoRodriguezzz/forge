@@ -1,7 +1,7 @@
 import stat
 from pathlib import Path
 
-from forge_eval.variants import Variant, build_home, remove_credentials
+from forge_eval.variants import Variant, build_home, credentials_changed, remove_credentials
 
 HARNESS_DIR = Path(__file__).resolve().parents[3] / "claude"
 
@@ -44,6 +44,16 @@ def test_credentials_are_private_and_removable(tmp_path: Path):
     assert stat.S_IMODE((home / ".claude/.credentials.json").stat().st_mode) == 0o600
     remove_credentials(home)
     assert _files(home) == set()
+
+
+def test_detects_credentials_rewritten_during_the_run(tmp_path: Path):
+    original = _credentials(tmp_path)
+    home = tmp_path / "home"
+    build_home(Variant.BASELINE, home, HARNESS_DIR, original)
+    assert not credentials_changed(home, original)
+    (home / ".claude/.credentials.json").write_text('{"token": "refreshed"}')
+    assert credentials_changed(home, original)
+    assert not credentials_changed(home, None)
 
 
 def test_building_a_home_leaves_the_harness_sources_untouched(tmp_path: Path):

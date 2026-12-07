@@ -1,6 +1,8 @@
 import json
 from collections.abc import Callable
 import random
+import shutil
+import tempfile
 import time
 import traceback
 from dataclasses import asdict, dataclass
@@ -13,7 +15,7 @@ from forge_eval.metrics import RunEvidence, RunMetrics, compute_run_metrics
 from forge_eval.session import SessionConfig, SessionFactory
 from forge_eval.simulated_user import DriveEnd, SimulatedUser
 from forge_eval.tasks import Task
-from forge_eval.variants import Variant, build_home, remove_credentials
+from forge_eval.variants import Variant, build_home, credentials_changed, remove_credentials
 from forge_eval.workspace import (
     changed_files,
     diff_since_start,
@@ -55,7 +57,7 @@ class RunSettings:
     max_budget_usd: float
     timeout_seconds: float
     max_nudges: int
-    session_env: dict[str, str]
+    sandbox_root: Path | None = None
 
 
 class EventLog:
@@ -75,13 +77,32 @@ def _write_json(path: Path, data: object) -> None:
 
 
 async def execute_run(spec: RunSpec, settings: RunSettings, run_dir: Path, session_factory: SessionFactory) -> RunMetrics:
+    """Run one session in a neutral temporary directory, then copy its workspace and HOME into run_dir.
+
+    The agent's directories live outside the repository and their paths do not name the task or the variant,
+    so the agent can neither reach the hidden tests nor learn what is being compared.
+    """
     run_dir.mkdir(parents=True)
-    home = run_dir / "home"
+    sandbox = Path(tempfile.mkdtemp(prefix="session-", dir=settings.sandbox_root))
+    try:
+        return await _execute_in_sandbox(spec, settings, run_dir, sandbox, session_factory)
+    finally:
+        remove_credentials(sandbox / "home")
+        for name, target in (("project", "workspace"), ("home", "home")):
+            if (sandbox / name).exists():
+                shutil.copytree(sandbox / name, run_dir / target, symlinks=True)
+        shutil.rmtree(sandbox)
+
+
+async def _execute_in_sandbox(
+    spec: RunSpec, settings: RunSettings, run_dir: Path, sandbox: Path, session_factory: SessionFactory
+) -> RunMetrics:
+    home = sandbox / "home"
     build_home(spec.variant, home, settings.harness_dir, settings.credentials)
-    workspace = prepare_workspace(spec.task, run_dir / "workspace")
+    workspace = prepare_workspace(spec.task, sandbox / "project")
     log = EventLog(run_dir / "events.jsonl")
     user = SimulatedUser(log.record, settings.max_nudges)
-    config = SessionConfig(workspace.path, home, settings.model, settings.max_budget_usd, settings.session_env)
+    config = SessionConfig(workspace.path, home, settings.model, settings.max_budget_usd)
     freeze_before = await anyio.to_thread.run_sync(pip_freeze)
     started = time.monotonic()
     error: str | None = None
@@ -96,16 +117,17 @@ async def execute_run(spec: RunSpec, settings: RunSettings, run_dir: Path, sessi
         error = traceback.format_exc()
         (run_dir / "error.txt").write_text(error, encoding="utf-8")
     finally:
+        credentials_refreshed = credentials_changed(home, settings.credentials)
         remove_credentials(home)
     duration = time.monotonic() - started
+    if user.log.plans:
+        (run_dir / "plan.md").write_text("\n\n---\n\n".join(user.log.plans), encoding="utf-8")
 
     hidden = await anyio.to_thread.run_sync(run_hidden_tests, spec.task, workspace, run_dir, run_dir / "hidden.xml")
     visible = await anyio.to_thread.run_sync(run_visible_tests, spec.task, workspace, run_dir / "visible.xml")
     freeze_after = await anyio.to_thread.run_sync(pip_freeze)
     diff = diff_since_start(workspace)
     (run_dir / "diff.patch").write_text(diff, encoding="utf-8")
-    if user.log.plans:
-        (run_dir / "plan.md").write_text("\n\n---\n\n".join(user.log.plans), encoding="utf-8")
 
     metrics = compute_run_metrics(
         RunEvidence(
@@ -130,6 +152,7 @@ async def execute_run(spec: RunSpec, settings: RunSettings, run_dir: Path, sessi
             nudges=user.log.nudges,
             duration_seconds=duration,
             pip_freeze_changed=freeze_before != freeze_after,
+            credentials_refreshed=credentials_refreshed,
         )
     )
     _write_json(run_dir / "metrics.json", asdict(metrics))
@@ -177,7 +200,6 @@ async def run_matrix(
             except Exception:
                 error = traceback.format_exc()
                 run_dir.mkdir(parents=True, exist_ok=True)
-                remove_credentials(run_dir / "home")
                 (run_dir / "harness_error.txt").write_text(error, encoding="utf-8")
                 metrics = _harness_error_metrics(spec, settings, error)
                 _write_json(run_dir / "metrics.json", asdict(metrics))

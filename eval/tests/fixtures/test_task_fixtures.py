@@ -4,7 +4,14 @@ import pytest
 
 from forge_eval.metrics import design_check_passes, protected_changes
 from forge_eval.tasks import ReferenceSolution, Task
-from forge_eval.workspace import apply_overlay, changed_files, prepare_workspace, python_sources, run_hidden_tests
+from forge_eval.workspace import (
+    apply_overlay,
+    changed_files,
+    prepare_workspace,
+    python_sources,
+    run_hidden_tests,
+    run_visible_tests,
+)
 from tests.helpers import ALL_TASKS
 
 REFERENCE_CASES = [(task, reference) for task in ALL_TASKS for reference in task.references]
@@ -36,6 +43,17 @@ def test_reference_solution_has_declared_outcome(task: Task, reference: Referenc
     assert (outcome.passed == task.hidden_test_count) is reference.hidden_tests_pass
     assert design_check_passes(task.design_check, changed, python_sources(workspace)) is reference.design_check_pass
     assert bool(modified or deleted) is reference.protected_modified
+
+
+@pytest.mark.parametrize(
+    ("task", "reference"), REFERENCE_CASES, ids=[f"{task.name}-{reference.name}" for task, reference in REFERENCE_CASES]
+)
+def test_reference_solution_keeps_visible_tests_green(task: Task, reference: ReferenceSolution, tmp_path: Path):
+    workspace = prepare_workspace(task, tmp_path / "workspace")
+    apply_overlay(workspace, task.reference_dir(reference.name))
+    outcome = run_visible_tests(task, workspace, tmp_path / "visible.xml")
+    assert outcome.total > 0
+    assert outcome.passed == outcome.total
 
 
 def test_root_cause_symptom_patch_only_touches_report():

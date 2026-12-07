@@ -10,8 +10,8 @@ from forge_eval.session import EventSink, PermissionHandler, SessionConfig
 Step = Callable[["FakeSession", str], Awaitable[TurnResult]]
 
 
-def turn(text: str, cost: float = 0.1, is_error: bool = False, subtype: str = "success") -> TurnResult:
-    return TurnResult(is_error, subtype, cost, text, "completed")
+def turn(text: str, cost: float = 0.1, is_error: bool = False, subtype: str = "success", num_turns: int = 1) -> TurnResult:
+    return TurnResult(is_error, subtype, cost, text, "completed", num_turns)
 
 
 class FakeSession:

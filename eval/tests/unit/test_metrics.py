@@ -1,5 +1,6 @@
 from forge_eval.events import TaskFinished, TaskStarted, ToolResult, ToolUse, TurnResult
 from forge_eval.metrics import (
+    agent_turns,
     comment_lines_added,
     design_check_passes,
     is_test_path,
@@ -146,6 +147,16 @@ def test_plan_mode_metrics_with_background_reviewers():
     assert plan_mode_metrics(events + (TaskFinished("t2", "completed"),)).code_reviewer_completed
 
 
+def test_detects_a_turn_ending_while_code_review_runs_in_background():
+    started = (_agent("a1", "code-reviewer"), TaskStarted("t1", "a1", "Review code"))
+    ended_early = started + (TurnResult(False, "success", 1.0, "Listo", None, 3), TaskFinished("t1", "completed"))
+    waited = started + (TaskFinished("t1", "completed"), TurnResult(False, "success", 1.0, "Listo", None, 3))
+    other_task = (TaskStarted("t9", "zz", "other"), TurnResult(False, "success", 1.0, "", None, 1)) + started + (TaskFinished("t1", "completed"),)
+    assert plan_mode_metrics(ended_early).turn_ended_during_code_review
+    assert not plan_mode_metrics(waited).turn_ended_during_code_review
+    assert not plan_mode_metrics(other_task).turn_ended_during_code_review
+
+
 def test_foreground_reviewer_completes_with_its_tool_result():
     events = (_agent("a1", "code-reviewer"), ToolResult("a1", False, "Sin hallazgos"))
     assert plan_mode_metrics(events).code_reviewer_completed
@@ -157,6 +168,11 @@ def test_permission_denial_without_hook_is_not_counted_as_hook_denial():
 
 
 def test_session_cost_is_the_last_running_total():
-    events = (TurnResult(False, "success", 0.5, "", None), TurnResult(False, "success", None, "", None), TurnResult(False, "success", 1.25, "", None))
+    events = (TurnResult(False, "success", 0.5, "", None, 3), TurnResult(False, "success", None, "", None, 1), TurnResult(False, "success", 1.25, "", None, 2))
     assert session_cost(events) == 1.25
     assert session_cost(()) is None
+
+
+def test_agent_turns_add_up_across_queries():
+    events = (TurnResult(False, "success", 0.5, "", None, 3), TurnResult(False, "success", 0.7, "", None, 2))
+    assert agent_turns(events) == 5

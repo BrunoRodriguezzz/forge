@@ -99,7 +99,6 @@ def command_run(args: RunArgs) -> Path:
         max_budget_usd=args.max_budget_usd,
         timeout_seconds=args.timeout_minutes * 60,
         max_nudges=args.max_nudges,
-        session_env={},
     )
     manifest = {
         "started_at": datetime.now().isoformat(timespec="seconds"),
@@ -178,8 +177,9 @@ def main(argv: list[str] | None = None) -> None:
         print(summary)
     elif parsed.command == "export-plans":
         output = parsed.results_dir / "blind-plans"
-        count = export_plans(parsed.results_dir, output, parsed.seed if parsed.seed is not None else int(time.time()))
-        print(f"{count} plans -> {output}")
+        key = parsed.results_dir / "blind-plans-key.json"
+        count = export_plans(parsed.results_dir, output, key, parsed.seed if parsed.seed is not None else int(time.time()))
+        print(f"{count} plans -> {output} (key: {key})")
 
 
 if __name__ == "__main__":

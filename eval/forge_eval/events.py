@@ -50,6 +50,7 @@ class TurnResult:
     total_cost_usd: float | None
     text: str
     terminal_reason: str | None
+    num_turns: int
 
 
 @dataclass(frozen=True)
@@ -65,18 +66,7 @@ class PermissionAsked:
 
 Event = SessionInit | AssistantText | ToolUse | ToolResult | TaskStarted | TaskFinished | TurnResult | UserPrompt | PermissionAsked
 
-EVENT_TYPES: dict[str, type] = {
-    cls.__name__: cls
-    for cls in (SessionInit, AssistantText, ToolUse, ToolResult, TaskStarted, TaskFinished, TurnResult, UserPrompt, PermissionAsked)
-}
-
 
 def event_to_record(event: Event, elapsed_seconds: float) -> dict[str, Any]:
     return {"type": type(event).__name__, "elapsed_seconds": round(elapsed_seconds, 3), **asdict(event)}
 
-
-def event_from_record(record: dict[str, Any]) -> Event:
-    fields = {key: value for key, value in record.items() if key not in ("type", "elapsed_seconds")}
-    if record["type"] == "SessionInit":
-        fields["agents"] = tuple(fields["agents"])
-    return EVENT_TYPES[record["type"]](**fields)

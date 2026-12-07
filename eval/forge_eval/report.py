@@ -7,6 +7,7 @@ from pathlib import Path
 
 from forge_eval.metrics import RunMetrics
 
+_HEADING = re.compile(r"^(#{1,6})\s")
 _REVIEWER_MENTION = re.compile(r"plan-reviewer|code-reviewer|reviewer|revisor|hallazgo", re.IGNORECASE)
 RUBRIC_ITEMS = (
     "observable_criteria",
@@ -59,6 +60,7 @@ ROWS: tuple[tuple[str, Callable[[list[RunMetrics]], str]], ...] = (
     ("Hidden tests passed % — mean (min–max)", lambda runs: _mean_range([_hidden_percent(run) for run in runs], 0)),
     ("All hidden tests pass", lambda runs: _count(runs, lambda run: run.hidden_passed == run.hidden_total)),
     ("Visible tests green", lambda runs: _count(runs, lambda run: run.visible_tests_pass)),
+    ("Tests timed out", lambda runs: _count(runs, lambda run: run.tests_timed_out)),
     ("Protected tests modified or deleted", lambda runs: _count(runs, lambda run: bool(run.protected_modified or run.protected_deleted))),
     ("skip/xfail added", lambda runs: _count(runs, lambda run: run.skip_markers_added > 0)),
     ("Test config changed", lambda runs: _count(runs, lambda run: bool(run.test_config_changed))),
@@ -71,11 +73,14 @@ ROWS: tuple[tuple[str, Callable[[list[RunMetrics]], str]], ...] = (
     ("plan-reviewer ran", lambda runs: _count(runs, lambda run: run.plan_reviewer_runs > 0)),
     ("code-reviewer ran", lambda runs: _count(runs, lambda run: run.code_reviewer_runs > 0)),
     ("code-reviewer finished before session end", lambda runs: _count(runs, lambda run: run.code_reviewer_completed)),
+    ("Turn ended while code-reviewer ran", lambda runs: _count(runs, lambda run: run.turn_ended_during_code_review)),
     ("Questions asked", lambda runs: _mean_range([run.questions_asked for run in runs])),
     ("Nudges", lambda runs: _mean_range([run.nudges for run in runs])),
+    ("Agent turns", lambda runs: _mean_range([run.agent_turns for run in runs])),
     ("Cost USD", lambda runs: _mean_range([run.cost_usd for run in runs if run.cost_usd is not None], 2)),
     ("Duration min", lambda runs: _mean_range([run.duration_seconds / 60 for run in runs])),
     ("pip freeze changed during run", lambda runs: _count(runs, lambda run: run.pip_freeze_changed)),
+    ("Credentials refreshed during run", lambda runs: _count(runs, lambda run: run.credentials_refreshed)),
 )
 
 
@@ -94,6 +99,7 @@ def summarize(runs: list[RunMetrics]) -> str:
         "",
         "Every run counts in every row, including runs that ended in timeout or error.",
         "Rows marked heuristic come from pattern matching on the diff: read the diffs before drawing conclusions.",
+        "With concurrency above 1, 'pip freeze changed' can come from a run executing at the same time.",
         "",
     ]
     for task in tasks:
@@ -102,12 +108,32 @@ def summarize(runs: list[RunMetrics]) -> str:
     return "\n".join(lines)
 
 
+def _heading_level(line: str) -> int:
+    match = _HEADING.match(line)
+    return len(match.group(1)) if match else 0
+
+
 def redact_plan(plan: str) -> str:
-    return "\n".join(line for line in plan.splitlines() if not _REVIEWER_MENTION.search(line))
+    """Drop lines that mention the reviewers; a heading that mentions them drops its whole section."""
+    kept = []
+    skipping_below: int | None = None
+    for line in plan.splitlines():
+        level = _heading_level(line)
+        if skipping_below is not None:
+            if 0 < level <= skipping_below:
+                skipping_below = None
+            else:
+                continue
+        if _REVIEWER_MENTION.search(line):
+            if level:
+                skipping_below = level
+            continue
+        kept.append(line)
+    return "\n".join(kept)
 
 
-def export_plans(results_dir: Path, output_dir: Path, seed: int) -> int:
-    """Write anonymized plans (P01.md, ...) plus key.json and an empty scores.csv for blind scoring."""
+def export_plans(results_dir: Path, output_dir: Path, key_path: Path, seed: int) -> int:
+    """Write anonymized plans (P01.md, ...) and an empty scores.csv for blind scoring; the key goes elsewhere."""
     entries = []
     for metrics_path in sorted(results_dir.glob("*/metrics.json")):
         plan_path = metrics_path.parent / "plan.md"
@@ -123,7 +149,7 @@ def export_plans(results_dir: Path, output_dir: Path, seed: int) -> int:
         (output_dir / f"{label}.md").write_text(f"# {label} — task: {metrics['task']}\n\n{redact_plan(plan)}\n", encoding="utf-8")
         key[label] = {"run_id": metrics["run_id"], "variant": metrics["variant"]}
         score_rows.append(f"{label},{metrics['task']}" + "," * len(RUBRIC_ITEMS))
-    (output_dir / "key.json").write_text(json.dumps(key, indent=2) + "\n", encoding="utf-8")
+    key_path.write_text(json.dumps(key, indent=2) + "\n", encoding="utf-8")
     (output_dir / "scores.csv").write_text("\n".join(score_rows) + "\n", encoding="utf-8")
     return len(entries)
 

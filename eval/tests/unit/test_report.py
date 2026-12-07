@@ -65,6 +65,11 @@ def test_redact_plan_drops_reviewer_mentions():
     assert redact_plan(plan) == "# Plan\nPaso 1\nPaso 2"
 
 
+def test_redact_plan_drops_whole_reviewer_sections():
+    plan = "# Plan\n## Pasos\n- uno\n## Hallazgos de la revisión del plan\n- [SUGERENCIA] agregar X\n### Detalle\n- más\n## Riesgos\n- dos"
+    assert redact_plan(plan) == "# Plan\n## Pasos\n- uno\n## Riesgos\n- dos"
+
+
 def test_export_plans_is_anonymized_and_keyed(tmp_path: Path):
     for run in RUNS:
         run_dir = tmp_path / run.run_id
@@ -73,10 +78,12 @@ def test_export_plans_is_anonymized_and_keyed(tmp_path: Path):
         if run.replica == 1:
             (run_dir / "plan.md").write_text(f"plan de {run.variant}\nplan-reviewer: ok")
     output = tmp_path / "blind"
+    key_path = tmp_path / "key.json"
 
-    assert export_plans(tmp_path, output, seed=3) == 2
+    assert export_plans(tmp_path, output, key_path, seed=3) == 2
 
-    key = json.loads((output / "key.json").read_text())
+    assert not (output / "key.json").exists()
+    key = json.loads(key_path.read_text())
     assert set(key) == {"P01", "P02"}
     assert {entry["variant"] for entry in key.values()} == {"baseline", "harness"}
     for label, entry in key.items():
