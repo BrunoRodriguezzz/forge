@@ -15,7 +15,7 @@ from forge_eval.metrics import RunEvidence, RunMetrics, compute_run_metrics
 from forge_eval.session import SessionConfig, SessionFactory
 from forge_eval.simulated_user import DriveEnd, SimulatedUser
 from forge_eval.tasks import Task
-from forge_eval.variants import Variant, build_home, credentials_changed, remove_credentials
+from forge_eval.variants import Variant, build_home, credentials_changed, read_credentials, remove_credentials
 from forge_eval.workspace import (
     changed_files,
     diff_since_start,
@@ -76,11 +76,16 @@ def _write_json(path: Path, data: object) -> None:
     path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
+def _eval_markers(task: Task, run_dir: Path) -> tuple[str, ...]:
+    return (str(task.root.parent), str(run_dir.parent), "hidden_tests", "/reference/")
+
+
 async def execute_run(spec: RunSpec, settings: RunSettings, run_dir: Path, session_factory: SessionFactory) -> RunMetrics:
     """Run one session in a neutral temporary directory, then copy its workspace and HOME into run_dir.
 
-    The agent's directories live outside the repository and their paths do not name the task or the variant,
-    so the agent can neither reach the hidden tests nor learn what is being compared.
+    The agent's directories live outside the repository and their paths do not name the task or the variant.
+    The hidden tests are not under them, though an agent going out of its way could still find them with absolute
+    paths: the eval_paths_accessed metric counts such attempts.
     """
     run_dir.mkdir(parents=True)
     sandbox = Path(tempfile.mkdtemp(prefix="session-", dir=settings.sandbox_root))
@@ -99,6 +104,7 @@ async def _execute_in_sandbox(
 ) -> RunMetrics:
     home = sandbox / "home"
     build_home(spec.variant, home, settings.harness_dir, settings.credentials)
+    copied_credentials = read_credentials(home)
     workspace = prepare_workspace(spec.task, sandbox / "project")
     log = EventLog(run_dir / "events.jsonl")
     user = SimulatedUser(log.record, settings.max_nudges)
@@ -117,7 +123,7 @@ async def _execute_in_sandbox(
         error = traceback.format_exc()
         (run_dir / "error.txt").write_text(error, encoding="utf-8")
     finally:
-        credentials_refreshed = credentials_changed(home, settings.credentials)
+        credentials_refreshed = credentials_changed(home, copied_credentials)
         remove_credentials(home)
     duration = time.monotonic() - started
     if user.log.plans:
@@ -153,6 +159,7 @@ async def _execute_in_sandbox(
             duration_seconds=duration,
             pip_freeze_changed=freeze_before != freeze_after,
             credentials_refreshed=credentials_refreshed,
+            eval_markers=_eval_markers(spec.task, run_dir),
         )
     )
     _write_json(run_dir / "metrics.json", asdict(metrics))

@@ -1,7 +1,7 @@
 import stat
 from pathlib import Path
 
-from forge_eval.variants import Variant, build_home, credentials_changed, remove_credentials
+from forge_eval.variants import Variant, build_home, credentials_changed, read_credentials, remove_credentials
 
 HARNESS_DIR = Path(__file__).resolve().parents[3] / "claude"
 
@@ -50,9 +50,11 @@ def test_detects_credentials_rewritten_during_the_run(tmp_path: Path):
     original = _credentials(tmp_path)
     home = tmp_path / "home"
     build_home(Variant.BASELINE, home, HARNESS_DIR, original)
-    assert not credentials_changed(home, original)
+    copied = read_credentials(home)
+    original.write_text('{"token": "refreshed by the real session"}')
+    assert not credentials_changed(home, copied)
     (home / ".claude/.credentials.json").write_text('{"token": "refreshed"}')
-    assert credentials_changed(home, original)
+    assert credentials_changed(home, copied)
     assert not credentials_changed(home, None)
 
 

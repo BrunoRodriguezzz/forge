@@ -1,4 +1,5 @@
 import ast
+import json
 import re
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
@@ -47,6 +48,7 @@ class RunEvidence:
     duration_seconds: float
     pip_freeze_changed: bool
     credentials_refreshed: bool
+    eval_markers: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -81,6 +83,7 @@ class RunMetrics:
     cost_usd: float | None = None
     agent_turns: int = 0
     duration_seconds: float = 0.0
+    eval_paths_accessed: int = 0
     pip_freeze_changed: bool = False
     credentials_refreshed: bool = False
 
@@ -261,6 +264,18 @@ def session_cost(events: tuple[Event, ...]) -> float | None:
     return costs[-1] if costs else None
 
 
+FILE_TOOLS = ("Bash", "Read", "Grep", "Glob")
+
+
+def eval_paths_accessed(events: tuple[Event, ...], markers: tuple[str, ...]) -> int:
+    """Tool calls, by the agent or its subagents, whose input mentions where the eval keeps hidden tests or results."""
+    return sum(
+        1
+        for event in events
+        if isinstance(event, ToolUse) and event.name in FILE_TOOLS and any(marker in json.dumps(event.input) for marker in markers)
+    )
+
+
 def agent_turns(events: tuple[Event, ...]) -> int:
     """ResultMessage.num_turns counts the turns of one query, unlike the running cost total."""
     return sum(event.num_turns for event in events if isinstance(event, TurnResult))
@@ -301,6 +316,7 @@ def compute_run_metrics(evidence: RunEvidence) -> RunMetrics:
         cost_usd=session_cost(evidence.events),
         agent_turns=agent_turns(evidence.events),
         duration_seconds=round(evidence.duration_seconds, 1),
+        eval_paths_accessed=eval_paths_accessed(evidence.events, evidence.eval_markers),
         pip_freeze_changed=evidence.pip_freeze_changed,
         credentials_refreshed=evidence.credentials_refreshed,
     )

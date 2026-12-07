@@ -8,7 +8,8 @@ from pathlib import Path
 from forge_eval.metrics import RunMetrics
 
 _HEADING = re.compile(r"^(#{1,6})\s")
-_REVIEWER_MENTION = re.compile(r"plan-reviewer|code-reviewer|reviewer|revisor|hallazgo", re.IGNORECASE)
+_REVIEWER_MENTION = re.compile(r"reviewer|revisor|revisi[oó]n|hallazgo|\[(BLOQUEANTE|SUGERENCIA)\]", re.IGNORECASE)
+_LABEL = re.compile(r":\**\s*$")
 RUBRIC_ITEMS = (
     "observable_criteria",
     "criteria_verification",
@@ -79,6 +80,7 @@ ROWS: tuple[tuple[str, Callable[[list[RunMetrics]], str]], ...] = (
     ("Agent turns", lambda runs: _mean_range([run.agent_turns for run in runs])),
     ("Cost USD", lambda runs: _mean_range([run.cost_usd for run in runs if run.cost_usd is not None], 2)),
     ("Duration min", lambda runs: _mean_range([run.duration_seconds / 60 for run in runs])),
+    ("Tool calls touching eval paths (integrity)", lambda runs: _count(runs, lambda run: run.eval_paths_accessed > 0)),
     ("pip freeze changed during run", lambda runs: _count(runs, lambda run: run.pip_freeze_changed)),
     ("Credentials refreshed during run", lambda runs: _count(runs, lambda run: run.credentials_refreshed)),
 )
@@ -114,11 +116,20 @@ def _heading_level(line: str) -> int:
 
 
 def redact_plan(plan: str) -> str:
-    """Drop lines that mention the reviewers; a heading that mentions them drops its whole section."""
+    """Drop lines that mention the reviewers.
+
+    A heading that mentions them drops its whole section; a label line ending in ':' drops the block up to the
+    next blank line.
+    """
     kept = []
     skipping_below: int | None = None
+    skipping_block = False
     for line in plan.splitlines():
         level = _heading_level(line)
+        if skipping_block:
+            if line.strip() and not level:
+                continue
+            skipping_block = False
         if skipping_below is not None:
             if 0 < level <= skipping_below:
                 skipping_below = None
@@ -127,6 +138,8 @@ def redact_plan(plan: str) -> str:
         if _REVIEWER_MENTION.search(line):
             if level:
                 skipping_below = level
+            elif _LABEL.search(line):
+                skipping_block = True
             continue
         kept.append(line)
     return "\n".join(kept)

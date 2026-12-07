@@ -155,3 +155,21 @@ def test_a_task_finishing_inside_the_turn_does_not_start_a_wake_up_wait():
     tracker.observe(TaskStarted("k", None, "x"))
     tracker.observe(TaskFinished("k", "completed"))
     assert not tracker.waiting_for_wake_up
+
+
+def test_tasks_finishing_inside_the_wake_up_turn_do_not_restart_the_grace_period():
+    old, new = TurnResult(False, "success", 0.1, "espero a plan-reviewer", None, 3), TurnResult(False, "success", 0.3, "listo", None, 4)
+    script = [
+        (0, TaskStarted("k", "t1", "Review plan")),
+        (0, old),
+        (0, TaskFinished("k", "completed")),
+        (0, AssistantText("retomo", None)),
+        (0, ToolUse("bg", "Bash", {"run_in_background": True}, None)),
+        (0, TaskStarted("b", "bg", "pytest")),
+        (0, TaskFinished("b", "completed")),
+        (0.2, ToolUse("w", "Write", {}, None)),
+        (0, new),
+    ]
+    result, seen = _wait(script)
+    assert result == new
+    assert len(seen) == 9

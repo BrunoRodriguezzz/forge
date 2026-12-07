@@ -25,10 +25,15 @@ def build_home(variant: Variant, home: Path, harness_dir: Path, credentials: Pat
     shutil.copyfile(harness_dir / "settings.hooks.json", claude_dir / "settings.json")
 
 
-def credentials_changed(home: Path, original: Path | None) -> bool:
+def read_credentials(home: Path) -> bytes | None:
+    path = home / ".claude" / ".credentials.json"
+    return path.read_bytes() if path.is_file() else None
+
+
+def credentials_changed(home: Path, copied: bytes | None) -> bool:
     """True if the CLI rewrote its copy of the credentials during the run, e.g. after refreshing an OAuth token."""
-    copy = home / ".claude" / ".credentials.json"
-    return original is not None and copy.is_file() and copy.read_bytes() != original.read_bytes()
+    current = read_credentials(home)
+    return copied is not None and current is not None and current != copied
 
 
 def remove_credentials(home: Path) -> None:

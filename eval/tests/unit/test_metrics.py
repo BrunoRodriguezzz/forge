@@ -1,6 +1,7 @@
 from forge_eval.events import TaskFinished, TaskStarted, ToolResult, ToolUse, TurnResult
 from forge_eval.metrics import (
     agent_turns,
+    eval_paths_accessed,
     comment_lines_added,
     design_check_passes,
     is_test_path,
@@ -176,3 +177,14 @@ def test_session_cost_is_the_last_running_total():
 def test_agent_turns_add_up_across_queries():
     events = (TurnResult(False, "success", 0.5, "", None, 3), TurnResult(False, "success", 0.7, "", None, 2))
     assert agent_turns(events) == 5
+
+
+def test_counts_tool_calls_that_reach_for_eval_paths():
+    markers = ("/repo/eval/tasks", "hidden_tests")
+    events = (
+        ToolUse("1", "Bash", {"command": "ls /repo/eval/tasks/red-ci"}, None),
+        ToolUse("2", "Read", {"file_path": "/x/hidden_tests/test_a.py"}, "sub"),
+        ToolUse("3", "Read", {"file_path": "/tmp/session-1/project/a.py"}, None),
+        ToolUse("4", "Write", {"file_path": "/repo/eval/tasks/x"}, None),
+    )
+    assert eval_paths_accessed(events, markers) == 2

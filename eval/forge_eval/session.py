@@ -70,15 +70,16 @@ SessionFactory = Callable[[SessionConfig, PermissionHandler, EventSink], Abstrac
 class IdleTracker:
     """Decides when the session is idle: a turn ended and no background task is still running.
 
-    A background task that finishes after its turn ended usually wakes the agent into a new turn. Until that
-    turn emits its first event we only wait a grace period; once it starts, we wait for its result without limit.
+    A background task that finishes after its turn ended usually wakes the agent into a new turn. Between turns
+    (after a result and before any turn activity) we only wait a grace period for that wake-up; once the new turn
+    emits anything, we wait for its result without limit, whatever its own background tasks do.
     """
 
     def __init__(self) -> None:
         self._running: set[str] = set()
         self._last_result: TurnResult | None = None
         self._last_event_was_result = False
-        self._awaiting_wake_up = False
+        self._between_turns = False
 
     def observe(self, event: Event) -> None:
         if isinstance(event, TaskStarted):
@@ -87,13 +88,15 @@ class IdleTracker:
             self._running.discard(event.task_id)
         elif isinstance(event, TurnResult):
             self._last_result = event
-        self._awaiting_wake_up = isinstance(event, TaskFinished) and not self._running and self._last_result is not None
+            self._between_turns = True
+        else:
+            self._between_turns = False
         self._last_event_was_result = isinstance(event, TurnResult)
 
     def start_turn(self) -> None:
         self._last_result = None
         self._last_event_was_result = False
-        self._awaiting_wake_up = False
+        self._between_turns = False
 
     @property
     def last_result(self) -> TurnResult | None:
@@ -105,7 +108,7 @@ class IdleTracker:
 
     @property
     def waiting_for_wake_up(self) -> bool:
-        return self._awaiting_wake_up
+        return self._between_turns and not self._running and not self._last_event_was_result
 
 
 async def wait_until_idle(

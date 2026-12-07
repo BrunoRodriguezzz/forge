@@ -65,6 +65,14 @@ def test_redact_plan_drops_reviewer_mentions():
     assert redact_plan(plan) == "# Plan\nPaso 1\nPaso 2"
 
 
+def test_redact_plan_catches_other_ways_of_reporting_findings():
+    plan = (
+        "# Plan\n## Revisión del plan\n- **[SUGERENCIA]** algo\n## Pasos\n- uno\n\n"
+        "**Hallazgos no bloqueantes:**\n- [SUGERENCIA] otra cosa\n- más\n\nCierre"
+    )
+    assert redact_plan(plan) == "# Plan\n## Pasos\n- uno\n\n\nCierre"
+
+
 def test_redact_plan_drops_whole_reviewer_sections():
     plan = "# Plan\n## Pasos\n- uno\n## Hallazgos de la revisión del plan\n- [SUGERENCIA] agregar X\n### Detalle\n- más\n## Riesgos\n- dos"
     assert redact_plan(plan) == "# Plan\n## Pasos\n- uno\n## Riesgos\n- dos"

@@ -45,7 +45,7 @@ python -m forge_eval report results/<corrida>   # regenera summary.md
 python -m forge_eval export-plans results/<corrida>  # planes anonimizados para puntuar a mano
 ```
 
-`run` acepta `--tasks`, `--variants`, `--concurrency` (por defecto 4), `--timeout-minutes` (40), `--max-budget-usd` (15 por corrida) y `--max-nudges` (5). El agente trabaja en un directorio temporal fuera del repo, cuyo nombre no revela ni la tarea ni la config, así que no puede llegar a los tests ocultos. Al terminar, cada corrida queda en `results/<fecha>/<tarea>__<config>__r<n>/` con estos archivos:
+`run` acepta `--tasks`, `--variants`, `--concurrency` (por defecto 4), `--timeout-minutes` (40), `--max-budget-usd` (15 por corrida) y `--max-nudges` (5). El agente trabaja en un directorio temporal fuera del repo, cuyo nombre no revela ni la tarea ni la config, y los tests ocultos no quedan en su directorio ni en sus padres. Igual podría llegar a ellos con rutas absolutas; la métrica `eval_paths_accessed` cuenta esos intentos. Al terminar, cada corrida queda en `results/<fecha>/<tarea>__<config>__r<n>/` con estos archivos:
 - `metrics.json`
 - `events.jsonl`
 - `plan.md`
