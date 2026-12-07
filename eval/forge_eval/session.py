@@ -27,6 +27,7 @@ from claude_agent_sdk import (
 
 from forge_eval.events import (
     AssistantText,
+    AssistantThinking,
     Event,
     SessionInit,
     TaskFinished,
@@ -75,7 +76,7 @@ SESSION_STATE_ENV = {"CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS": "1"}
 
 def _is_main_thread_activity(event: Event) -> bool:
     """Background subagents keep streaming their own messages between turns; only the main agent starts a turn."""
-    if isinstance(event, AssistantText | ToolUse | ToolResult):
+    if isinstance(event, AssistantText | AssistantThinking | ToolUse | ToolResult):
         return event.parent_tool_use_id is None
     return isinstance(event, SessionInit)
 
@@ -85,9 +86,10 @@ class IdleTracker:
 
     A turn result alone is not enough: a background agent that finishes later, or even just before the result,
     wakes the agent into another turn, and the CLI reports "running" until no turn is owed. The session is idle
-    once a result arrived, no turn started after it, and the CLI reports "idle". A CLI that never reports state
-    falls back to "no background agent is running". Background shells are not counted: they may never end and do
-    not keep the CLI running.
+    once a result arrived, no turn started after it, and the CLI reported "idle" with no background agent running
+    (older CLIs report "idle" at every turn end, so an "idle" seen while an agent ran does not count once it ends;
+    the next turn's result or "idle" does, as in the SDK). Without state events only the agents count. Background shells
+    are not counted: they may never end and do not keep the CLI running.
     """
 
     def __init__(self) -> None:
@@ -96,16 +98,19 @@ class IdleTracker:
         self._between_turns = False
         self._state: str | None = None
         self._reports_state = False
+        self._idle_confirmed = False
 
     def observe(self, event: Event) -> None:
         if isinstance(event, TaskStarted):
             if event.task_type in DEFERRING_TASK_TYPES:
                 self._running_agents.add(event.task_id)
+                self._idle_confirmed = False
         elif isinstance(event, TaskFinished):
             self._running_agents.discard(event.task_id)
         elif isinstance(event, SessionState):
             self._state = event.state
             self._reports_state = True
+            self._idle_confirmed = event.state == "idle" and not self._running_agents
         elif isinstance(event, TurnResult):
             self._last_result = event
             self._between_turns = True
@@ -116,6 +121,7 @@ class IdleTracker:
         self._last_result = None
         self._between_turns = False
         self._state = None
+        self._idle_confirmed = False
 
     @property
     def last_result(self) -> TurnResult | None:
@@ -126,7 +132,7 @@ class IdleTracker:
         if self._last_result is None or not self._between_turns:
             return False
         if self._reports_state:
-            return self._state == "idle"
+            return self._idle_confirmed
         return not self._running_agents
 
     @property
@@ -169,7 +175,7 @@ def translate(message: object) -> list[Event]:
                 events.append(AssistantText(block.text, message.parent_tool_use_id))
             elif isinstance(block, ToolUseBlock):
                 events.append(ToolUse(block.id, block.name, block.input, message.parent_tool_use_id))
-        return events
+        return events or [AssistantThinking(message.parent_tool_use_id)]
     if isinstance(message, UserMessage) and isinstance(message.content, list):
         return [
             ToolResult(block.tool_use_id, bool(block.is_error), _block_text(block.content), message.parent_tool_use_id)
@@ -198,7 +204,7 @@ class SdkAgentSession:
     """Adapter over ClaudeSDKClient. Starts in plan mode with the given HOME's user settings."""
 
     def __init__(
-        self, config: SessionConfig, on_permission: PermissionHandler, on_event: EventSink, wake_up_ceiling_seconds: float = 120
+        self, config: SessionConfig, on_permission: PermissionHandler, on_event: EventSink, wake_up_ceiling_seconds: float = 600
     ) -> None:
         self._config = config
         self._on_permission = on_permission
@@ -265,7 +271,7 @@ class SdkAgentSession:
         return await wait_until_idle(self._receive, self._tracker, self._on_event, self._wake_up_ceiling_seconds)
 
 
-def sdk_session_factory(wake_up_ceiling_seconds: float = 120) -> SessionFactory:
+def sdk_session_factory(wake_up_ceiling_seconds: float = 600) -> SessionFactory:
     def factory(config: SessionConfig, on_permission: PermissionHandler, on_event: EventSink) -> SdkAgentSession:
         return SdkAgentSession(config, on_permission, on_event, wake_up_ceiling_seconds)
 

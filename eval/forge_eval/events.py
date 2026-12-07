@@ -16,6 +16,13 @@ class AssistantText:
 
 
 @dataclass(frozen=True)
+class AssistantThinking:
+    """An assistant message with only thinking blocks: proof that a turn is under way, without its content."""
+
+    parent_tool_use_id: str | None
+
+
+@dataclass(frozen=True)
 class ToolUse:
     id: str
     name: str
@@ -80,7 +87,7 @@ class PermissionAsked:
     tool_input: dict[str, Any]
 
 
-Event = SessionInit | AssistantText | ToolUse | ToolResult | TaskStarted | TaskFinished | TurnResult | SessionState | WakeUpWaitExpired | UserPrompt | PermissionAsked
+Event = SessionInit | AssistantText | AssistantThinking | ToolUse | ToolResult | TaskStarted | TaskFinished | TurnResult | SessionState | WakeUpWaitExpired | UserPrompt | PermissionAsked
 
 
 def event_to_record(event: Event, elapsed_seconds: float) -> dict[str, Any]:

@@ -7,6 +7,7 @@ from claude_agent_sdk import (
     TaskStartedMessage,
     TaskUpdatedMessage,
     TextBlock,
+    ThinkingBlock,
     ToolResultBlock,
     ToolUseBlock,
     UserMessage,
@@ -14,6 +15,7 @@ from claude_agent_sdk import (
 
 from forge_eval.events import (
     AssistantText,
+    AssistantThinking,
     SessionInit,
     TaskFinished,
     TaskStarted,
@@ -201,3 +203,36 @@ def test_without_state_events_a_running_agent_is_awaited_but_a_later_turn_cannot
     result, seen = _wait(script)
     assert result == old
     assert seen[-1] == TaskFinished("a", "completed")
+
+
+def test_a_long_silence_before_the_first_result_does_not_end_the_wait():
+    result, seen = _wait([(0, RUNNING), (0.2, AssistantText("pensando", None)), (0.2, _turn("ok")), (0, IDLE)])
+    assert result.text == "ok"
+    assert not any(isinstance(event, WakeUpWaitExpired) for event in seen)
+
+
+def test_permission_requests_inside_a_turn_do_not_end_it():
+    requires_action = SessionState("requires_action")
+    script = [(0, RUNNING), (0, ToolUse("e", "Edit", {}, None)), (0, requires_action), (0.1, RUNNING), (0, ToolResult("e", False, "ok", None)), (0, _turn("ok")), (0, IDLE)]
+    result, _ = _wait(script)
+    assert result.text == "ok"
+
+
+def test_an_idle_report_with_an_agent_still_running_is_not_trusted():
+    old, new = _turn("espero al revisor"), _turn("revisado")
+    script = [(0, RUNNING), (0, AGENT), (0, old), (0, IDLE), (0.1, TaskFinished("a", "completed")), (0, AssistantText("retomo", None)), (0, new), (0, IDLE)]
+    result, _ = _wait(script, ceiling=1)
+    assert result == new
+
+
+def test_a_thinking_only_message_counts_as_a_turn_under_way():
+    old, new = _turn("espero"), _turn("listo")
+    script = [(0, RUNNING), (0, AGENT), (0, TaskFinished("a", "completed")), (0, old), (0.02, AssistantThinking(None)), (0.2, AssistantText("retomo", None)), (0, new), (0, IDLE)]
+    result, seen = _wait(script)
+    assert result == new
+    assert not any(isinstance(event, WakeUpWaitExpired) for event in seen)
+
+
+def test_translate_thinking_only_message():
+    message = AssistantMessage(content=[ThinkingBlock("hmm", "sig")], model="m")
+    assert translate(message) == [AssistantThinking(None)]

@@ -139,7 +139,7 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--timeout-minutes", type=float, default=40)
     run.add_argument("--max-budget-usd", type=float, default=15)
     run.add_argument("--max-nudges", type=int, default=5)
-    run.add_argument("--wake-up-ceiling-seconds", type=float, default=120)
+    run.add_argument("--wake-up-ceiling-seconds", type=float, default=600)
     run.add_argument("--results-dir", type=Path, default=DEFAULT_RESULTS_DIR)
     run.add_argument("--credentials", type=Path, default=DEFAULT_CREDENTIALS)
 
