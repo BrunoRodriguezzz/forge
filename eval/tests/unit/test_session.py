@@ -19,6 +19,7 @@ from forge_eval.events import (
     TaskStarted,
     ToolResult,
     ToolUse,
+    SessionState,
     TurnResult,
     WakeUpWaitExpired,
 )
@@ -44,16 +45,23 @@ def test_translate_tool_results_flatten_text_content():
 
 
 def test_translate_task_lifecycle():
-    started = TaskStartedMessage(subtype="task_started", data={}, task_id="k", description="Review", uuid="u", session_id="s", tool_use_id="t1")
+    started = TaskStartedMessage(
+        subtype="task_started", data={}, task_id="k", description="Review", uuid="u", session_id="s", tool_use_id="t1", task_type="local_agent"
+    )
     notified = TaskNotificationMessage(
         subtype="task_notification", data={}, task_id="k", status="completed", output_file="", summary="", uuid="u", session_id="s"
     )
     killed = TaskUpdatedMessage(subtype="task_updated", data={}, task_id="k", patch={"status": "killed"})
     running = TaskUpdatedMessage(subtype="task_updated", data={}, task_id="k", patch={"status": "running"})
-    assert translate(started) == [TaskStarted("k", "t1", "Review")]
+    assert translate(started) == [TaskStarted("k", "t1", "Review", "local_agent")]
     assert translate(notified) == [TaskFinished("k", "completed")]
     assert translate(killed) == [TaskFinished("k", "killed")]
     assert translate(running) == []
+
+
+def test_translate_session_state():
+    message = SystemMessage(subtype="session_state_changed", data={"state": "idle"})
+    assert translate(message) == [SessionState("idle")]
 
 
 def test_translate_init_and_result():
@@ -65,39 +73,6 @@ def test_translate_init_and_result():
     )
     assert translate(init) == [SessionInit(("general-purpose", "plan-reviewer"), "plan", "2.1")]
     assert translate(result) == [TurnResult(False, "success", 0.3, "LISTO", None, 2)]
-
-
-def test_idle_once_a_turn_ends_without_background_tasks():
-    tracker = IdleTracker()
-    tracker.start_turn()
-    tracker.observe(AssistantText("x", None))
-    assert not tracker.is_idle
-    tracker.observe(_result())
-    assert tracker.is_idle
-
-
-def test_not_idle_while_a_background_task_runs_and_waits_for_the_wake_up_turn():
-    tracker = IdleTracker()
-    tracker.start_turn()
-    tracker.observe(TaskStarted("k", "t1", "Review plan"))
-    tracker.observe(_result(0.1))
-    assert not tracker.is_idle
-    assert not tracker.waiting_for_wake_up
-    tracker.observe(TaskFinished("k", "completed"))
-    assert not tracker.is_idle
-    assert tracker.waiting_for_wake_up
-    tracker.observe(AssistantText("revisado", None))
-    tracker.observe(_result(0.2))
-    assert tracker.is_idle
-    assert tracker.last_result.total_cost_usd == 0.2
-
-
-def test_a_new_turn_forgets_the_previous_result():
-    tracker = IdleTracker()
-    tracker.observe(_result())
-    tracker.start_turn()
-    assert not tracker.is_idle
-    assert tracker.last_result is None
 
 
 def _scripted(script: list[tuple[float, object]]):
@@ -114,93 +89,115 @@ def _scripted(script: list[tuple[float, object]]):
     return receive
 
 
-def _wait(script, grace: float = 0.05):
-    tracker = IdleTracker()
+def _wait(script, ceiling: float = 0.05, tracker: IdleTracker | None = None):
+    tracker = tracker or IdleTracker()
     tracker.start_turn()
     seen = []
 
     async def run():
         with anyio.fail_after(5):
-            return await wait_until_idle(_scripted(script), tracker, seen.append, grace)
+            return await wait_until_idle(_scripted(script), tracker, seen.append, ceiling)
 
     return anyio.run(run), seen
 
 
-def test_wake_up_turn_is_awaited_without_limit_once_it_started():
-    old, new = TurnResult(False, "success", 0.1, "espero a plan-reviewer", None, 3), TurnResult(False, "success", 0.3, "listo el plan", None, 4)
+def _turn(text: str, cost: float = 0.1) -> TurnResult:
+    return TurnResult(False, "success", cost, text, "completed", 1)
+
+
+RUNNING, IDLE = SessionState("running"), SessionState("idle")
+AGENT = TaskStarted("a", "t1", "Run sleep", "local_agent")
+SHELL = TaskStarted("s", "t2", "sleep 600", "local_bash")
+
+
+def test_observed_background_agent_sequence_returns_the_wake_up_result():
+    old, new = _turn("espero"), _turn("recibido: hecho", 0.2)
     script = [
-        (0, TaskStarted("k", "t1", "Review plan")),
+        (0, RUNNING),
+        (0, ToolUse("t1", "Agent", {}, None)),
+        (0, AGENT),
+        (0, ToolUse("t2", "Bash", {"run_in_background": True}, None)),
+        (0, SHELL),
+        (0, AssistantText("espero", None)),
         (0, old),
-        (0, TaskFinished("k", "completed")),
-        (0, AssistantText("retomo", None)),
-        (0.2, ToolUse("w", "Write", {}, None)),
+        (0, TaskStarted("x", "sub", "Wait 20 seconds", "local_bash")),
+        (0.2, TaskFinished("a", "completed")),
+        (0, AssistantText("recibido: hecho", None)),
         (0, new),
+        (0, IDLE),
     ]
     result, seen = _wait(script)
     assert result == new
-    assert len(seen) == 6
+    assert len(seen) == len(script)
 
 
-def test_returns_the_last_result_when_no_wake_up_turn_comes():
-    old = TurnResult(False, "success", 0.1, "espero", None, 1)
-    result, seen = _wait([(0, TaskStarted("k", None, "x")), (0, old), (0, TaskFinished("k", "completed"))])
-    assert result == old
-    assert seen[:3] == [TaskStarted("k", None, "x"), old, TaskFinished("k", "completed")]
-    assert seen[3:] == [WakeUpWaitExpired(0.05)]
-
-
-def test_background_subagent_activity_between_turns_does_not_cancel_the_wake_up_wait():
-    old = TurnResult(False, "success", 0.1, "espero a plan-reviewer", None, 1)
+def test_a_turn_owed_after_an_agent_that_finished_before_the_result_is_awaited():
+    old, new = _turn("espero a plan-reviewer"), _turn("plan listo")
     script = [
-        (0, TaskStarted("k", "t1", "Review plan")),
+        (0, RUNNING),
+        (0, AGENT),
+        (0, TaskFinished("a", "completed")),
         (0, old),
-        (0, ToolUse("r1", "Read", {}, "t1")),
-        (0, ToolResult("r1", False, "...", "t1")),
-        (0, AssistantText("Sin hallazgos", "t1")),
-        (0, TaskFinished("k", "completed")),
+        (0.02, AssistantText("retomo", None)),
+        (0.2, ToolUse("w", "Write", {}, None)),
+        (0, new),
+        (0, IDLE),
     ]
     result, seen = _wait(script)
+    assert result == new
+    assert not any(isinstance(event, WakeUpWaitExpired) for event in seen)
+
+
+def test_idle_reported_just_before_the_result_counts():
+    result, _ = _wait([(0, RUNNING), (0, AssistantText("ok", None)), (0, IDLE), (0, _turn("ok"))])
+    assert result.text == "ok"
+
+
+def test_an_idle_state_left_from_the_previous_turn_is_ignored():
+    tracker = IdleTracker()
+    tracker.observe(IDLE)
+    result, _ = _wait([(0, RUNNING), (0, _turn("first")), (0.02, AssistantText("more", None)), (0, _turn("second")), (0, IDLE)], tracker=tracker)
+    assert result.text == "second"
+
+
+def test_no_ceiling_while_a_background_agent_runs():
+    old, new = _turn("espero"), _turn("listo")
+    script = [
+        (0, RUNNING),
+        (0, AGENT),
+        (0, old),
+        (0.2, ToolUse("r", "Read", {}, "t1")),
+        (0.2, TaskFinished("a", "completed")),
+        (0, AssistantText("retomo", None)),
+        (0, new),
+        (0, IDLE),
+    ]
+    result, seen = _wait(script)
+    assert result == new
+    assert not any(isinstance(event, WakeUpWaitExpired) for event in seen)
+
+
+def test_ceiling_expires_when_the_cli_stays_busy_and_no_turn_comes():
+    old = _turn("espero")
+    result, seen = _wait([(0, RUNNING), (0, AGENT), (0, old), (0, TaskFinished("a", "completed"))])
     assert result == old
     assert seen[-1] == WakeUpWaitExpired(0.05)
 
 
-def test_waits_without_limit_for_the_first_result_of_a_turn():
-    result, _ = _wait([(0.2, AssistantText("pensando", None)), (0.2, _result(0.4))])
-    assert result.total_cost_usd == 0.4
+def test_a_background_shell_that_never_ends_does_not_block_idleness():
+    result, seen = _wait([(0, RUNNING), (0, SHELL), (0, _turn("LISTO")), (0, IDLE)])
+    assert result.text == "LISTO"
+    assert not any(isinstance(event, WakeUpWaitExpired) for event in seen)
 
 
-def test_wake_up_wait_ends_with_the_first_event_of_the_new_turn():
-    tracker = IdleTracker()
-    tracker.observe(TaskStarted("k", None, "x"))
-    tracker.observe(_result())
-    tracker.observe(TaskFinished("k", "completed"))
-    assert tracker.waiting_for_wake_up
-    tracker.observe(AssistantText("retomo", None))
-    assert not tracker.waiting_for_wake_up
-    assert not tracker.is_idle
+def test_without_state_events_a_result_with_no_agents_running_is_idle():
+    result, _ = _wait([(0, AssistantText("ok", None)), (0, _turn("ok"))])
+    assert result.text == "ok"
 
 
-def test_a_task_finishing_inside_the_turn_does_not_start_a_wake_up_wait():
-    tracker = IdleTracker()
-    tracker.start_turn()
-    tracker.observe(TaskStarted("k", None, "x"))
-    tracker.observe(TaskFinished("k", "completed"))
-    assert not tracker.waiting_for_wake_up
-
-
-def test_tasks_finishing_inside_the_wake_up_turn_do_not_restart_the_grace_period():
-    old, new = TurnResult(False, "success", 0.1, "espero a plan-reviewer", None, 3), TurnResult(False, "success", 0.3, "listo", None, 4)
-    script = [
-        (0, TaskStarted("k", "t1", "Review plan")),
-        (0, old),
-        (0, TaskFinished("k", "completed")),
-        (0, AssistantText("retomo", None)),
-        (0, ToolUse("bg", "Bash", {"run_in_background": True}, None)),
-        (0, TaskStarted("b", "bg", "pytest")),
-        (0, TaskFinished("b", "completed")),
-        (0.2, ToolUse("w", "Write", {}, None)),
-        (0, new),
-    ]
+def test_without_state_events_a_running_agent_is_awaited_but_a_later_turn_cannot_be_known():
+    old = _turn("espero")
+    script = [(0, AGENT), (0, old), (0.2, TaskFinished("a", "completed")), (0, AssistantText("retomo", None))]
     result, seen = _wait(script)
-    assert result == new
-    assert len(seen) == 9
+    assert result == old
+    assert seen[-1] == TaskFinished("a", "completed")

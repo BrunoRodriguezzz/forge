@@ -130,13 +130,13 @@ def test_plan_mode_metrics_with_background_reviewers():
         ToolUse("e1", "ExitPlanMode", {"plan": "p"}, None),
         ToolResult("e1", True, "PreToolUse:ExitPlanMode hook error: Before presenting the plan, run the plan-reviewer", None),
         _agent("a1", "plan-reviewer"),
-        TaskStarted("t1", "a1", "Review plan"),
+        TaskStarted("t1", "a1", "Review plan", "local_agent"),
         TaskFinished("t1", "completed"),
         ToolUse("e2", "ExitPlanMode", {"plan": "p"}, None),
         ToolResult("e2", False, "approved", None),
         _agent("a2", "code-reviewer"),
         ToolResult("a2", False, "Async agent launched", None),
-        TaskStarted("t2", "a2", "Review code"),
+        TaskStarted("t2", "a2", "Review code", "local_agent"),
         ToolUse("sub", "ExitPlanMode", {}, "a2"),
     )
     metrics = plan_mode_metrics(events)
@@ -149,10 +149,10 @@ def test_plan_mode_metrics_with_background_reviewers():
 
 
 def test_detects_a_turn_ending_while_code_review_runs_in_background():
-    started = (_agent("a1", "code-reviewer"), TaskStarted("t1", "a1", "Review code"))
+    started = (_agent("a1", "code-reviewer"), TaskStarted("t1", "a1", "Review code", "local_agent"))
     ended_early = started + (TurnResult(False, "success", 1.0, "Listo", None, 3), TaskFinished("t1", "completed"))
     waited = started + (TaskFinished("t1", "completed"), TurnResult(False, "success", 1.0, "Listo", None, 3))
-    other_task = (TaskStarted("t9", "zz", "other"), TurnResult(False, "success", 1.0, "", None, 1)) + started + (TaskFinished("t1", "completed"),)
+    other_task = (TaskStarted("t9", "zz", "other", "local_agent"), TurnResult(False, "success", 1.0, "", None, 1)) + started + (TaskFinished("t1", "completed"),)
     assert plan_mode_metrics(ended_early).turn_ended_during_code_review
     assert not plan_mode_metrics(waited).turn_ended_during_code_review
     assert not plan_mode_metrics(other_task).turn_ended_during_code_review

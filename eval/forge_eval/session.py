@@ -33,6 +33,7 @@ from forge_eval.events import (
     TaskStarted,
     ToolResult,
     ToolUse,
+    SessionState,
     TurnResult,
     WakeUpWaitExpired,
 )
@@ -68,6 +69,10 @@ class SessionConfig:
 SessionFactory = Callable[[SessionConfig, PermissionHandler, EventSink], AbstractAsyncContextManager[AgentSession]]
 
 
+DEFERRING_TASK_TYPES = frozenset({"local_agent", "local_workflow"})
+SESSION_STATE_ENV = {"CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS": "1"}
+
+
 def _is_main_thread_activity(event: Event) -> bool:
     """Background subagents keep streaming their own messages between turns; only the main agent starts a turn."""
     if isinstance(event, AssistantText | ToolUse | ToolResult):
@@ -76,35 +81,41 @@ def _is_main_thread_activity(event: Event) -> bool:
 
 
 class IdleTracker:
-    """Decides when the session is idle: a turn ended and no background task is still running.
+    """Decides when the session is idle, from the CLI's session state.
 
-    A background task that finishes after its turn ended usually wakes the agent into a new turn. Between turns
-    (after a result and before any turn activity) we only wait a grace period for that wake-up; once the new turn
-    emits anything, we wait for its result without limit, whatever its own background tasks do.
+    A turn result alone is not enough: a background agent that finishes later, or even just before the result,
+    wakes the agent into another turn, and the CLI reports "running" until no turn is owed. The session is idle
+    once a result arrived, no turn started after it, and the CLI reports "idle". A CLI that never reports state
+    falls back to "no background agent is running". Background shells are not counted: they may never end and do
+    not keep the CLI running.
     """
 
     def __init__(self) -> None:
-        self._running: set[str] = set()
+        self._running_agents: set[str] = set()
         self._last_result: TurnResult | None = None
-        self._last_event_was_result = False
         self._between_turns = False
+        self._state: str | None = None
+        self._reports_state = False
 
     def observe(self, event: Event) -> None:
         if isinstance(event, TaskStarted):
-            self._running.add(event.task_id)
+            if event.task_type in DEFERRING_TASK_TYPES:
+                self._running_agents.add(event.task_id)
         elif isinstance(event, TaskFinished):
-            self._running.discard(event.task_id)
+            self._running_agents.discard(event.task_id)
+        elif isinstance(event, SessionState):
+            self._state = event.state
+            self._reports_state = True
         elif isinstance(event, TurnResult):
             self._last_result = event
             self._between_turns = True
         elif _is_main_thread_activity(event):
             self._between_turns = False
-        self._last_event_was_result = isinstance(event, TurnResult)
 
     def start_turn(self) -> None:
         self._last_result = None
-        self._last_event_was_result = False
         self._between_turns = False
+        self._state = None
 
     @property
     def last_result(self) -> TurnResult | None:
@@ -112,22 +123,27 @@ class IdleTracker:
 
     @property
     def is_idle(self) -> bool:
-        return self._last_event_was_result and not self._running
+        if self._last_result is None or not self._between_turns:
+            return False
+        if self._reports_state:
+            return self._state == "idle"
+        return not self._running_agents
 
     @property
-    def waiting_for_wake_up(self) -> bool:
-        return self._between_turns and not self._running and not self._last_event_was_result
+    def needs_ceiling(self) -> bool:
+        """Between turns with the CLI still busy but no background agent left: a new turn should come soon."""
+        return self._last_result is not None and self._between_turns and not self._running_agents and not self.is_idle
 
 
 async def wait_until_idle(
-    receive: Callable[[], Awaitable[Event]], tracker: IdleTracker, on_event: EventSink, idle_grace_seconds: float
+    receive: Callable[[], Awaitable[Event]], tracker: IdleTracker, on_event: EventSink, ceiling_seconds: float
 ) -> TurnResult:
     while not tracker.is_idle:
-        if tracker.waiting_for_wake_up:
-            with anyio.move_on_after(idle_grace_seconds) as scope:
+        if tracker.needs_ceiling:
+            with anyio.move_on_after(ceiling_seconds) as scope:
                 event = await receive()
             if scope.cancelled_caught:
-                on_event(WakeUpWaitExpired(idle_grace_seconds))
+                on_event(WakeUpWaitExpired(ceiling_seconds))
                 break
         else:
             event = await receive()
@@ -161,12 +177,14 @@ def translate(message: object) -> list[Event]:
             if isinstance(block, ToolResultBlock)
         ]
     if isinstance(message, TaskStartedMessage):
-        return [TaskStarted(message.task_id, message.tool_use_id, message.description)]
+        return [TaskStarted(message.task_id, message.tool_use_id, message.description, message.task_type)]
     if isinstance(message, TaskNotificationMessage):
         return [TaskFinished(message.task_id, message.status)]
     if isinstance(message, TaskUpdatedMessage):
         status = message.status or message.patch.get("status")
         return [TaskFinished(message.task_id, status)] if status in TERMINAL_TASK_STATUSES else []
+    if isinstance(message, SystemMessage) and message.subtype == "session_state_changed":
+        return [SessionState(str(message.data.get("state", "")))]
     if isinstance(message, SystemMessage) and message.subtype == "init":
         data = message.data
         agents = tuple(agent if isinstance(agent, str) else agent.get("name", "") for agent in data.get("agents", []))
@@ -180,12 +198,12 @@ class SdkAgentSession:
     """Adapter over ClaudeSDKClient. Starts in plan mode with the given HOME's user settings."""
 
     def __init__(
-        self, config: SessionConfig, on_permission: PermissionHandler, on_event: EventSink, idle_grace_seconds: float = 120
+        self, config: SessionConfig, on_permission: PermissionHandler, on_event: EventSink, wake_up_ceiling_seconds: float = 120
     ) -> None:
         self._config = config
         self._on_permission = on_permission
         self._on_event = on_event
-        self._idle_grace_seconds = idle_grace_seconds
+        self._wake_up_ceiling_seconds = wake_up_ceiling_seconds
         self._tracker = IdleTracker()
         self._exit_stack = AsyncExitStack()
         self._client: ClaudeSDKClient | None = None
@@ -207,7 +225,7 @@ class SdkAgentSession:
             setting_sources=["user", "project"],
             can_use_tool=self._can_use_tool,
             max_budget_usd=self._config.max_budget_usd,
-            env={"HOME": str(self._config.home)},
+            env={"HOME": str(self._config.home), **SESSION_STATE_ENV},
         )
 
     async def _pump(self, client: ClaudeSDKClient, sink: MemoryObjectSendStream[Event]) -> None:
@@ -244,11 +262,11 @@ class SdkAgentSession:
     async def send(self, prompt: str) -> TurnResult:
         self._tracker.start_turn()
         await self._client.query(prompt)
-        return await wait_until_idle(self._receive, self._tracker, self._on_event, self._idle_grace_seconds)
+        return await wait_until_idle(self._receive, self._tracker, self._on_event, self._wake_up_ceiling_seconds)
 
 
-def sdk_session_factory(idle_grace_seconds: float = 120) -> SessionFactory:
+def sdk_session_factory(wake_up_ceiling_seconds: float = 120) -> SessionFactory:
     def factory(config: SessionConfig, on_permission: PermissionHandler, on_event: EventSink) -> SdkAgentSession:
-        return SdkAgentSession(config, on_permission, on_event, idle_grace_seconds)
+        return SdkAgentSession(config, on_permission, on_event, wake_up_ceiling_seconds)
 
     return factory

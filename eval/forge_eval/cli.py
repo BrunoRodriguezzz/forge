@@ -60,7 +60,7 @@ class RunArgs:
     timeout_minutes: float
     max_budget_usd: float
     max_nudges: int
-    idle_grace_seconds: float
+    wake_up_ceiling_seconds: float
     results_dir: Path
     credentials: Path | None
 
@@ -118,7 +118,7 @@ def command_run(args: RunArgs) -> Path:
     (results_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     print(f"{len(specs)} runs -> {results_dir}", flush=True)
     runs = anyio.run(
-        run_matrix, specs, settings, results_dir, sdk_session_factory(args.idle_grace_seconds), args.concurrency, _print_progress
+        run_matrix, specs, settings, results_dir, sdk_session_factory(args.wake_up_ceiling_seconds), args.concurrency, _print_progress
     )
     (results_dir / "summary.md").write_text(summarize(runs), encoding="utf-8")
     print(f"summary: {results_dir / 'summary.md'}", flush=True)
@@ -139,7 +139,7 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--timeout-minutes", type=float, default=40)
     run.add_argument("--max-budget-usd", type=float, default=15)
     run.add_argument("--max-nudges", type=int, default=5)
-    run.add_argument("--idle-grace-seconds", type=float, default=120)
+    run.add_argument("--wake-up-ceiling-seconds", type=float, default=120)
     run.add_argument("--results-dir", type=Path, default=DEFAULT_RESULTS_DIR)
     run.add_argument("--credentials", type=Path, default=DEFAULT_CREDENTIALS)
 
@@ -166,7 +166,7 @@ def main(argv: list[str] | None = None) -> None:
                 timeout_minutes=parsed.timeout_minutes,
                 max_budget_usd=parsed.max_budget_usd,
                 max_nudges=parsed.max_nudges,
-                idle_grace_seconds=parsed.idle_grace_seconds,
+                wake_up_ceiling_seconds=parsed.wake_up_ceiling_seconds,
                 results_dir=parsed.results_dir,
                 credentials=_resolve_credentials(parsed.credentials),
             )

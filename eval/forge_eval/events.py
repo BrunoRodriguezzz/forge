@@ -36,6 +36,7 @@ class TaskStarted:
     task_id: str
     tool_use_id: str | None
     description: str
+    task_type: str | None
 
 
 @dataclass(frozen=True)
@@ -55,10 +56,17 @@ class TurnResult:
 
 
 @dataclass(frozen=True)
-class WakeUpWaitExpired:
-    """No wake-up turn came within the grace period after the last background task finished."""
+class SessionState:
+    """The CLI's own view: "running" while a turn is under way or owed (e.g. a background agent will wake it)."""
 
-    grace_seconds: float
+    state: str
+
+
+@dataclass(frozen=True)
+class WakeUpWaitExpired:
+    """After a result the CLI kept reporting work, but no new turn came within the ceiling."""
+
+    ceiling_seconds: float
 
 
 @dataclass(frozen=True)
@@ -72,7 +80,7 @@ class PermissionAsked:
     tool_input: dict[str, Any]
 
 
-Event = SessionInit | AssistantText | ToolUse | ToolResult | TaskStarted | TaskFinished | TurnResult | WakeUpWaitExpired | UserPrompt | PermissionAsked
+Event = SessionInit | AssistantText | ToolUse | ToolResult | TaskStarted | TaskFinished | TurnResult | SessionState | WakeUpWaitExpired | UserPrompt | PermissionAsked
 
 
 def event_to_record(event: Event, elapsed_seconds: float) -> dict[str, Any]:
