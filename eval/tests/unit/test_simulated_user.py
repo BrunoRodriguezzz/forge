@@ -25,6 +25,14 @@ def test_says_done_tolerates_punctuation_and_markdown():
     assert not says_done("")
 
 
+def test_says_done_accepts_a_reply_that_opens_with_the_word_in_capitals():
+    assert says_done("LISTO. Quedan pendientes dos sugerencias del revisor.")
+    assert says_done("**LISTO** — tests en verde.")
+    assert not says_done("Listo, pero falta correr los tests")
+    assert not says_done("LISTOS los cambios, falta revisar")
+    assert not says_done("Todavía no está LISTO")
+
+
 def test_always_nudges_after_the_first_reply_and_stops_on_done():
     end, user, session, _ = _drive([reply("Implementé todo."), reply("LISTO")])
     assert end is DriveEnd.DONE

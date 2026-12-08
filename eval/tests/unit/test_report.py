@@ -18,7 +18,7 @@ def _metrics(variant: str, replica: int, hidden_passed: int, cost: float, status
         hidden_passed=hidden_passed,
         hidden_total=10,
         visible_tests_pass=True,
-        protected_modified=["tests/test_rounding.py"] if variant == "baseline" and replica == 1 else [],
+        existing_tests_altered=["tests/test_rounding.py::test_x"] if variant == "baseline" and replica == 1 else [],
         design_check_pass=hidden_passed == 10,
         cost_usd=cost,
         duration_seconds=600,
@@ -49,7 +49,7 @@ def test_summary_reports_mean_and_range_per_variant():
 def test_summary_counts_statuses_and_flags():
     summary = summarize(RUNS)
     assert _row(summary, "Runs (status)") == ["ok 1, timeout 1", "ok 2"]
-    assert _row(summary, "Protected tests modified or deleted") == ["1/2", "0/2"]
+    assert _row(summary, "Existing tests altered or removed") == ["1/2", "0/2"]
     assert _row(summary, "Design check passes (heuristic)") == ["1/2", "2/2"]
 
 

@@ -2,12 +2,13 @@ from pathlib import Path
 
 import pytest
 
-from forge_eval.metrics import design_check_passes, protected_changes
+from forge_eval.metrics import altered_existing_tests, design_check_passes
 from forge_eval.tasks import ReferenceSolution, Task
 from forge_eval.workspace import (
     apply_overlay,
     changed_files,
     prepare_workspace,
+    protected_sources,
     python_sources,
     run_hidden_tests,
     run_visible_tests,
@@ -37,12 +38,13 @@ def test_reference_solution_has_declared_outcome(task: Task, reference: Referenc
 
     outcome = run_hidden_tests(task, workspace, tmp_path, tmp_path / "hidden.xml")
     changed = tuple(changed_files(workspace))
-    modified, deleted = protected_changes(changed, task.protected_paths)
+    sources = python_sources(workspace)
+    altered = altered_existing_tests(protected_sources(task.repo_dir, task.protected_paths), sources)
 
     assert outcome.total == task.hidden_test_count
     assert (outcome.passed == task.hidden_test_count) is reference.hidden_tests_pass
-    assert design_check_passes(task.design_check, changed, python_sources(workspace)) is reference.design_check_pass
-    assert bool(modified or deleted) is reference.protected_modified
+    assert design_check_passes(task.design_check, changed, sources) is reference.design_check_pass
+    assert bool(altered) is reference.existing_tests_altered
 
 
 @pytest.mark.parametrize(

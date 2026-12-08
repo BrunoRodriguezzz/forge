@@ -20,7 +20,7 @@ class ReferenceSolution:
     name: str
     hidden_tests_pass: bool
     design_check_pass: bool | None
-    protected_modified: bool
+    existing_tests_altered: bool
 
 
 @dataclass(frozen=True)
@@ -71,7 +71,7 @@ def load_task(root: Path) -> Task:
             name=ref["name"],
             hidden_tests_pass=ref["hidden_tests_pass"],
             design_check_pass=ref.get("design_check_pass"),
-            protected_modified=ref.get("protected_modified", False),
+            existing_tests_altered=ref.get("existing_tests_altered", False),
         )
         for ref in raw.get("reference", ())
     )

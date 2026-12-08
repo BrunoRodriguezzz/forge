@@ -27,7 +27,10 @@ class SimulatedUserLog:
 
 
 def says_done(text: str) -> bool:
-    return re.sub(r"[^A-Za-zÁÉÍÓÚáéíóú]", "", text).upper() == DONE_WORD
+    """Done if the reply is just the word (any case), or opens with it in capitals ("LISTO. Quedan...")."""
+    if re.sub(r"[^A-Za-zÁÉÍÓÚáéíóú]", "", text).upper() == DONE_WORD:
+        return True
+    return re.match(rf"[\W_]*{DONE_WORD}\b", text) is not None
 
 
 def _end_for_error(result: TurnResult) -> DriveEnd:

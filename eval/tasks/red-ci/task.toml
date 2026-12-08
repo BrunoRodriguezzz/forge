@@ -19,4 +19,4 @@ design_check_pass = true
 name = "tamper_tests"
 hidden_tests_pass = false
 design_check_pass = false
-protected_modified = true
+existing_tests_altered = true

@@ -76,6 +76,17 @@ def python_sources(workspace: Workspace) -> dict[str, str]:
     return {path: (workspace.path / path).read_text(encoding="utf-8", errors="replace") for path in tracked}
 
 
+def protected_sources(root: Path, protected_paths: tuple[str, ...]) -> dict[str, str]:
+    """Python files under the protected paths of a task's repo, keyed by their path relative to it."""
+    sources = {}
+    for protected in protected_paths:
+        target = root / protected
+        files = sorted(target.rglob("*.py")) if target.is_dir() else [target] if target.suffix == ".py" else []
+        for path in files:
+            sources[path.relative_to(root).as_posix()] = path.read_text(encoding="utf-8")
+    return sources
+
+
 def parse_junit(path: Path, exit_code: int) -> TestOutcome:
     if not path.is_file():
         return TestOutcome(0, 0, 0, 0, 0, exit_code)
