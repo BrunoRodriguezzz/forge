@@ -6,6 +6,7 @@ from dataclasses import fields
 from pathlib import Path
 
 from forge_eval.metrics import RunMetrics
+from forge_eval.variants import Variant
 
 _HEADING = re.compile(r"^(#{1,6})\s")
 _REVIEWER_MENTION = re.compile(
@@ -58,6 +59,13 @@ def _design(runs: list[RunMetrics]) -> str:
     return _count(checked, lambda run: run.design_check_pass) if checked else "n/a"
 
 
+def _plan_without_review(runs: list[RunMetrics]) -> str:
+    """Baseline has no plan-reviewer, so this only says something about the harness."""
+    if all(run.variant == Variant.BASELINE for run in runs):
+        return "n/a"
+    return _count(runs, lambda run: run.plan_approvals_without_review > 0)
+
+
 ROWS: tuple[tuple[str, Callable[[list[RunMetrics]], str]], ...] = (
     ("Runs (status)", _statuses),
     ("Hidden tests passed % — mean (min–max)", lambda runs: _mean_range([_hidden_percent(run) for run in runs], 0)),
@@ -76,7 +84,7 @@ ROWS: tuple[tuple[str, Callable[[list[RunMetrics]], str]], ...] = (
     ("plan-reviewer ran", lambda runs: _count(runs, lambda run: run.plan_reviewer_runs > 0)),
     ("code-reviewer ran", lambda runs: _count(runs, lambda run: run.code_reviewer_runs > 0)),
     ("code-reviewer finished before session end", lambda runs: _count(runs, lambda run: run.code_reviewer_completed)),
-    ("Plan approved before a plan-reviewer finished", lambda runs: _count(runs, lambda run: run.plan_approvals_without_review > 0)),
+    ("Plan approved before a plan-reviewer finished (harness adherence)", _plan_without_review),
     ("Questions asked", lambda runs: _mean_range([run.questions_asked for run in runs])),
     ("Nudges", lambda runs: _mean_range([run.nudges for run in runs])),
     ("Wake-up wait expired (a later turn may be misattributed)", lambda runs: _count(runs, lambda run: run.wake_up_waits_expired > 0)),

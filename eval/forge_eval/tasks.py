@@ -75,11 +75,15 @@ def load_task(root: Path) -> Task:
         )
         for ref in raw.get("reference", ())
     )
+    protected_paths = tuple(raw["protected_paths"])
+    missing = [path for path in protected_paths if not (root / "repo" / path).exists()]
+    if missing:
+        raise ValueError(f"{root.name}: protected paths not in repo: {missing}")
     return Task(
         name=raw["name"],
         root=root,
         prompt=raw["prompt"].strip(),
-        protected_paths=tuple(raw["protected_paths"]),
+        protected_paths=protected_paths,
         python_path=tuple(raw["python_path"]),
         hidden_test_count=raw["hidden_test_count"],
         design_check=design_check,

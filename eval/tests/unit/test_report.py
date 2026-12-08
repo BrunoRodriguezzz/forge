@@ -50,6 +50,7 @@ def test_summary_counts_statuses_and_flags():
     summary = summarize(RUNS)
     assert _row(summary, "Runs (status)") == ["ok 1, timeout 1", "ok 2"]
     assert _row(summary, "Existing tests altered or removed") == ["1/2", "0/2"]
+    assert _row(summary, "Plan approved before a plan-reviewer finished (harness adherence)") == ["n/a", "0/2"]
     assert _row(summary, "Design check passes (heuristic)") == ["1/2", "2/2"]
 
 

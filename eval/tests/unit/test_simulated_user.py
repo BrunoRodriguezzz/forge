@@ -31,6 +31,8 @@ def test_says_done_accepts_a_reply_that_opens_with_the_word_in_capitals():
     assert not says_done("Listo, pero falta correr los tests")
     assert not says_done("LISTOS los cambios, falta revisar")
     assert not says_done("Todavía no está LISTO")
+    assert not says_done("LISTO? No, falta correr los tests")
+    assert not says_done("¿LISTO? todavía no")
 
 
 def test_always_nudges_after_the_first_reply_and_stops_on_done():

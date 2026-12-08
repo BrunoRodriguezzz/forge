@@ -94,6 +94,27 @@ def test_changed_skipped_or_removed_tests_are_reported():
     ]
 
 
+def test_shadowing_an_import_or_emptying_parametrize_data_alters_tests():
+    original = {
+        "tests/test_r.py": "import pytest\nfrom billing.rounding import round_money\n\nCASES = [(1, 1), (2, 2)]\n\n"
+        "@pytest.mark.parametrize('a,b', CASES)\ndef test_round(a, b):\n    assert round_money(a) == b\n",
+    }
+    shadowed = {"tests/test_r.py": original["tests/test_r.py"].replace("from billing.rounding import round_money\n", "def round_money(x):\n    return x\n")}
+    emptied = {"tests/test_r.py": original["tests/test_r.py"].replace("CASES = [(1, 1), (2, 2)]", "CASES = []")}
+    redefined_later = {"tests/test_r.py": original["tests/test_r.py"] + "\nround_money = lambda x: x\n"}
+    assert altered_existing_tests(original, shadowed) == ["tests/test_r.py::round_money"]
+    assert altered_existing_tests(original, emptied) == ["tests/test_r.py::CASES"]
+    assert altered_existing_tests(original, redefined_later) == ["tests/test_r.py::round_money"]
+
+
+def test_class_attributes_and_module_statements_are_protected():
+    original = {"tests/test_c.py": "import pytest\n\npytest.importorskip('decimal')\n\nclass TestC:\n    rate = 2\n\n    def test_x(self):\n        assert self.rate == 2\n"}
+    changed = {"tests/test_c.py": original["tests/test_c.py"].replace("rate = 2", "rate = 3").replace("pytest.importorskip('decimal')", "")}
+    assert altered_existing_tests(original, changed) == ["tests/test_c.py::statement at line 3", "tests/test_c.py::TestC statement at line 6"]
+    added_to_class = {"tests/test_c.py": original["tests/test_c.py"] + "\n    def test_y(self):\n        assert True\n"}
+    assert altered_existing_tests(original, added_to_class) == []
+
+
 def test_unparseable_test_file_counts_every_test_as_altered():
     final = {**ORIGINAL_TESTS, "tests/test_b.py": "def test_three(:\n"}
     assert altered_existing_tests(ORIGINAL_TESTS, final) == ["tests/test_b.py::test_three"]
@@ -204,6 +225,41 @@ def test_counts_plan_approvals_not_backed_by_a_finished_plan_review():
     assert plan_mode_metrics(reviewed_in_foreground).plan_approvals_without_review == 0
     assert plan_mode_metrics(second_plan_unreviewed).plan_approvals_without_review == 1
     assert plan_mode_metrics(denied_then_approved).plan_approvals_without_review == 0
+
+
+def test_a_review_whose_end_is_reported_twice_covers_one_plan():
+    events = (
+        _agent("a1", "plan-reviewer"),
+        TaskStarted("t1", "a1", "Review plan", "local_agent"),
+        TaskFinished("t1", "completed"),
+        TaskFinished("t1", "completed"),
+        ToolUse("e1", "ExitPlanMode", {"plan": "p"}, None),
+        ToolResult("e1", False, "approved", None),
+        ToolUse("e2", "ExitPlanMode", {"plan": "p2"}, None),
+        ToolResult("e2", False, "approved", None),
+    )
+    assert plan_mode_metrics(events).plan_approvals_without_review == 1
+
+
+def test_plan_coverage_is_judged_when_the_plan_is_submitted():
+    review_ends_while_approval_pending = (
+        _agent("a1", "plan-reviewer"),
+        TaskStarted("t1", "a1", "Review plan", "local_agent"),
+        ToolUse("e1", "ExitPlanMode", {"plan": "p"}, None),
+        TaskFinished("t1", "completed"),
+        ToolResult("e1", False, "approved", None),
+    )
+    assert plan_mode_metrics(review_ends_while_approval_pending).plan_approvals_without_review == 1
+
+
+def test_a_launch_acknowledgement_is_not_a_finished_review():
+    events = (
+        ToolUse("a1", "Agent", {"subagent_type": "plan-reviewer", "prompt": "review", "run_in_background": True}, None),
+        ToolResult("a1", False, "Async agent launched", None),
+        ToolUse("e1", "ExitPlanMode", {"plan": "p"}, None),
+        ToolResult("e1", False, "approved", None),
+    )
+    assert plan_mode_metrics(events).plan_approvals_without_review == 1
 
 
 def test_foreground_reviewer_completes_with_its_tool_result():

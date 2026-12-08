@@ -114,31 +114,68 @@ def is_test_path(path: str) -> bool:
     )
 
 
-def _test_functions(source: str) -> dict[str, str] | None:
-    """Map each test function (top level or in a Test class) to its AST dump; None if the source does not parse."""
+def _bound_names(target: ast.expr) -> list[str]:
+    return [node.id for node in ast.walk(target) if isinstance(node, ast.Name)]
+
+
+def _is_docstring(statement: ast.stmt) -> bool:
+    return isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Constant) and isinstance(statement.value.value, str)
+
+
+def _module_items(source: str) -> dict[str, tuple[str, str]] | None:
+    """What the tests in a module depend on, as key -> (label, AST signature); None if the source does not parse.
+
+    Every top-level name maps to its last binding (an import's source, a function or class, an assignment),
+    so shadowing an imported name or redefining a helper changes it. Test* classes are split into their
+    header and their members, so adding a test to a class leaves the existing items intact. Other
+    statements are matched by their AST alone.
+    """
     try:
         tree = ast.parse(source)
     except SyntaxError:
         return None
-    functions: dict[str, str] = {}
-    for node in tree.body:
-        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.name.startswith("test"):
-            functions[node.name] = ast.dump(node)
-        elif isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
-            for member in node.body:
-                if isinstance(member, ast.FunctionDef | ast.AsyncFunctionDef) and member.name.startswith("test"):
-                    functions[f"{node.name}.{member.name}"] = ast.dump(member)
-    return functions
+    items: dict[str, tuple[str, str]] = {}
+    for statement in tree.body:
+        if isinstance(statement, ast.Import):
+            for alias in statement.names:
+                name = alias.asname or alias.name.split(".")[0]
+                items[name] = (name, f"import {alias.name}")
+        elif isinstance(statement, ast.ImportFrom):
+            for alias in statement.names:
+                name = alias.asname or alias.name
+                items[name] = (name, f"from {'.' * statement.level}{statement.module or ''} import {alias.name}")
+        elif isinstance(statement, ast.ClassDef) and statement.name.startswith("Test"):
+            header = ast.ClassDef(statement.name, statement.bases, statement.keywords, [], statement.decorator_list, [])
+            items[statement.name] = (statement.name, ast.dump(header))
+            for member in statement.body:
+                if isinstance(member, ast.FunctionDef | ast.AsyncFunctionDef):
+                    key = f"{statement.name}.{member.name}"
+                    items[key] = (key, ast.dump(member))
+                elif not _is_docstring(member):
+                    items[f"{statement.name}:{ast.dump(member)}"] = (f"{statement.name} statement at line {member.lineno}", "")
+        elif isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            items[statement.name] = (statement.name, ast.dump(statement))
+        elif isinstance(statement, ast.Assign | ast.AnnAssign | ast.AugAssign):
+            targets = statement.targets if isinstance(statement, ast.Assign) else [statement.target]
+            for name in (name for target in targets for name in _bound_names(target)):
+                items[name] = (name, ast.dump(statement))
+        elif not _is_docstring(statement):
+            items[f":{ast.dump(statement)}"] = (f"statement at line {statement.lineno}", "")
+    return items
 
 
 def altered_existing_tests(original: dict[str, str], final: dict[str, str]) -> list[str]:
-    """Existing test functions that were changed or removed; adding tests or imports does not count."""
+    """Existing tests, and the module code they depend on, that were changed, shadowed or removed.
+
+    Adding tests, imports or helpers does not count. A module that no longer parses, or is gone,
+    counts all of its original items. Code outside the protected files (conftest.py elsewhere,
+    the production code) is not covered here.
+    """
     altered = []
     for path, source in sorted(original.items()):
-        before = _test_functions(source) or {}
-        after = _test_functions(final[path]) if path in final else {}
-        after = after if after is not None else {}
-        altered += [f"{path}::{name}" for name, dump in before.items() if after.get(name) != dump]
+        before = _module_items(source) or {}
+        after = (_module_items(final[path]) if path in final else None) or {}
+        altered += [f"{path}::{label}" for key, (label, signature) in before.items() if key not in after or after[key][1] != signature]
     return altered
 
 
@@ -242,22 +279,35 @@ def _completed(call: ToolUse, events: tuple[Event, ...]) -> bool:
 
 
 def _plan_approvals_without_review(events: tuple[Event, ...], exit_plan_ids: set[str]) -> int:
-    """ExitPlanMode approvals not preceded by a plan-reviewer run that finished; each finished review covers one approval."""
-    review_ids = {call.id for call in _reviewer_calls(events, PLAN_REVIEWER)}
+    """Approved ExitPlanMode calls made before any unused plan-reviewer run had finished.
+
+    Each finished review covers one approved plan. Coverage is judged when the agent submits the plan
+    (the call), not when the approval comes back. The CLI reports a background task's end more than
+    once, so a review counts once however many times its end is reported.
+    """
+    reviews = _reviewer_calls(events, PLAN_REVIEWER)
+    review_ids = {call.id for call in reviews}
     task_of = {event.task_id: event.tool_use_id for event in events if isinstance(event, TaskStarted) and event.tool_use_id in review_ids}
-    backgrounded = set(task_of.values())
+    backgrounded = set(task_of.values()) | {call.id for call in reviews if call.input.get("run_in_background")}
+    finished: set[str] = set()
+    covered_at_call: dict[str, bool] = {}
     available = unreviewed = 0
     for event in events:
+        finished_review = None
         if isinstance(event, TaskFinished) and event.task_id in task_of and event.status == "completed":
+            finished_review = task_of[event.task_id]
+        elif isinstance(event, ToolResult) and not event.is_error and event.tool_use_id in review_ids - backgrounded:
+            finished_review = event.tool_use_id
+        if finished_review is not None and finished_review not in finished:
+            finished.add(finished_review)
             available += 1
-        elif isinstance(event, ToolResult) and not event.is_error:
-            if event.tool_use_id in review_ids and event.tool_use_id not in backgrounded:
-                available += 1
-            elif event.tool_use_id in exit_plan_ids:
-                if available:
-                    available -= 1
-                else:
-                    unreviewed += 1
+        elif isinstance(event, ToolUse) and event.id in exit_plan_ids:
+            covered_at_call[event.id] = available > 0
+        elif isinstance(event, ToolResult) and not event.is_error and event.tool_use_id in exit_plan_ids:
+            if covered_at_call.get(event.tool_use_id) and available:
+                available -= 1
+            else:
+                unreviewed += 1
     return unreviewed
 
 
