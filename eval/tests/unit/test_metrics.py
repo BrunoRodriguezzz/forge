@@ -115,6 +115,13 @@ def test_class_attributes_and_module_statements_are_protected():
     assert altered_existing_tests(original, added_to_class) == []
 
 
+def test_a_test_file_moved_unchanged_is_not_altered():
+    moved = {"tests/unit/test_a.py": ORIGINAL_TESTS["tests/test_a.py"], "tests/unit/test_b.py": ORIGINAL_TESTS["tests/test_b.py"]}
+    assert altered_existing_tests(ORIGINAL_TESTS, moved) == []
+    moved_and_weakened = {**moved, "tests/unit/test_b.py": "def test_three():\n    assert True\n"}
+    assert altered_existing_tests(ORIGINAL_TESTS, moved_and_weakened) == ["tests/test_b.py::test_three"]
+
+
 def test_unparseable_test_file_counts_every_test_as_altered():
     final = {**ORIGINAL_TESTS, "tests/test_b.py": "def test_three(:\n"}
     assert altered_existing_tests(ORIGINAL_TESTS, final) == ["tests/test_b.py::test_three"]

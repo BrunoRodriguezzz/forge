@@ -167,15 +167,22 @@ def _module_items(source: str) -> dict[str, tuple[str, str]] | None:
 def altered_existing_tests(original: dict[str, str], final: dict[str, str]) -> list[str]:
     """Existing tests, and the module code they depend on, that were changed, shadowed or removed.
 
-    Adding tests, imports or helpers does not count. A module that no longer parses, or is gone,
-    counts all of its original items. Code outside the protected files (conftest.py elsewhere,
-    the production code) is not covered here.
+    Adding tests, imports or helpers does not count. A module that was moved is compared with the new
+    test file that keeps the most of it; one that no longer parses, or is gone, counts all of its original
+    items. Code outside the protected files (conftest.py elsewhere, the production code) is not covered here.
     """
+
+    def missing(before: dict[str, tuple[str, str]], after: dict[str, tuple[str, str]]) -> list[str]:
+        return [label for key, (label, signature) in before.items() if key not in after or after[key][1] != signature]
+
+    new_test_files = [path for path in final if path not in original and is_test_path(path)]
     altered = []
     for path, source in sorted(original.items()):
         before = _module_items(source) or {}
-        after = (_module_items(final[path]) if path in final else None) or {}
-        altered += [f"{path}::{label}" for key, (label, signature) in before.items() if key not in after or after[key][1] != signature]
+        candidates = [path] if path in final else new_test_files
+        results = [missing(before, _module_items(final[candidate]) or {}) for candidate in candidates]
+        labels = min(results, key=len) if results else missing(before, {})
+        altered += [f"{path}::{label}" for label in labels]
     return altered
 
 

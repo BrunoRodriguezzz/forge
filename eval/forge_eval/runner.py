@@ -88,6 +88,7 @@ async def execute_run(spec: RunSpec, settings: RunSettings, run_dir: Path, sessi
     The hidden tests are not under them, though an agent going out of its way could still find them with absolute
     paths: the eval_paths_accessed metric counts such attempts.
     """
+    run_dir = run_dir.resolve()  # the tests run with another cwd, so a relative run_dir would point elsewhere
     run_dir.mkdir(parents=True)
     sandbox = Path(tempfile.mkdtemp(prefix="session-", dir=settings.sandbox_root))
     try:

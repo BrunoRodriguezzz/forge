@@ -48,6 +48,15 @@ def test_a_run_writes_every_artifact_and_measures_the_workspace(tmp_path: Path):
     assert metrics.agent_turns == 2
 
 
+def test_a_relative_run_dir_still_measures_hidden_and_visible_tests(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.chdir(tmp_path)
+    settings = _settings(tmp_path)
+    metrics = anyio.run(execute_run, RunSpec(EDGE_CASES, Variant.BASELINE, 1), settings, Path("results/run"), fake_factory([_plan_then_implement, reply("LISTO")]))
+    assert (metrics.hidden_passed, metrics.hidden_total) == (20, 20)
+    assert metrics.visible_tests_pass
+    assert (tmp_path / "results" / "run" / "visible.xml").is_file()
+
+
 def test_tool_calls_reaching_for_hidden_tests_are_counted(tmp_path: Path):
     async def snoop(session: FakeSession, prompt: str):
         await session.use_tool("r1", "Bash", {"command": f"cat {EDGE_CASES.hidden_tests_dir}/*.py"})
