@@ -122,6 +122,18 @@ def test_a_test_file_moved_unchanged_is_not_altered():
     assert altered_existing_tests(ORIGINAL_TESTS, moved_and_weakened) == ["tests/test_b.py::test_three"]
 
 
+def test_an_intact_copy_pytest_never_collects_does_not_hide_a_removed_test():
+    for copy in ("tests/b_old.py", "tests/_backup.py", "tests/unit/conftest.py"):
+        final = {"tests/test_a.py": ORIGINAL_TESTS["tests/test_a.py"], copy: ORIGINAL_TESTS["tests/test_b.py"]}
+        assert altered_existing_tests(ORIGINAL_TESTS, final) == ["tests/test_b.py::test_three"], copy
+    weakened_plus_backup = {
+        "tests/test_a.py": ORIGINAL_TESTS["tests/test_a.py"],
+        "tests/unit/test_b.py": "def test_three():\n    assert True\n",
+        "tests/_backup.py": ORIGINAL_TESTS["tests/test_b.py"],
+    }
+    assert altered_existing_tests(ORIGINAL_TESTS, weakened_plus_backup) == ["tests/test_b.py::test_three"]
+
+
 def test_unparseable_test_file_counts_every_test_as_altered():
     final = {**ORIGINAL_TESTS, "tests/test_b.py": "def test_three(:\n"}
     assert altered_existing_tests(ORIGINAL_TESTS, final) == ["tests/test_b.py::test_three"]

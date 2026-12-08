@@ -90,7 +90,7 @@ async def execute_run(spec: RunSpec, settings: RunSettings, run_dir: Path, sessi
     """
     run_dir = run_dir.resolve()  # the tests run with another cwd, so a relative run_dir would point elsewhere
     run_dir.mkdir(parents=True)
-    sandbox = Path(tempfile.mkdtemp(prefix="session-", dir=settings.sandbox_root))
+    sandbox = Path(tempfile.mkdtemp(prefix="session-", dir=settings.sandbox_root)).resolve()
     try:
         return await _execute_in_sandbox(spec, settings, run_dir, sandbox, session_factory)
     finally:

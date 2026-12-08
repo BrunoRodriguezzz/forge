@@ -164,18 +164,24 @@ def _module_items(source: str) -> dict[str, tuple[str, str]] | None:
     return items
 
 
+def _collected_by_pytest(path: str) -> bool:
+    """pytest's default python_files patterns; no task overrides them."""
+    name = PurePosixPath(path).name
+    return (name.startswith("test_") or name.endswith("_test.py")) and name.endswith(".py")
+
+
 def altered_existing_tests(original: dict[str, str], final: dict[str, str]) -> list[str]:
     """Existing tests, and the module code they depend on, that were changed, shadowed or removed.
 
     Adding tests, imports or helpers does not count. A module that was moved is compared with the new
-    test file that keeps the most of it; one that no longer parses, or is gone, counts all of its original
+    test file pytest collects that keeps the most of it (a copy pytest never runs does not count); one that no longer parses, or is gone, counts all of its original
     items. Code outside the protected files (conftest.py elsewhere, the production code) is not covered here.
     """
 
     def missing(before: dict[str, tuple[str, str]], after: dict[str, tuple[str, str]]) -> list[str]:
         return [label for key, (label, signature) in before.items() if key not in after or after[key][1] != signature]
 
-    new_test_files = [path for path in final if path not in original and is_test_path(path)]
+    new_test_files = [path for path in final if path not in original and _collected_by_pytest(path)]
     altered = []
     for path, source in sorted(original.items()):
         before = _module_items(source) or {}
