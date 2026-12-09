@@ -10,7 +10,7 @@ Recibís la ruta del plan y el pedido original del usuario. Leé el plan complet
 
 ## Qué revisar
 
-1. **Cobertura**: cada parte del pedido tiene un paso en el plan. Nada del plan está fuera de lo pedido.
+1. **Cobertura**: cada parte del pedido tiene un paso en el plan. Nada del plan está fuera de lo pedido. Las decisiones que el plan presenta como aprobadas también se revisan contra el pedido: si una deja una parte sin cumplir, es bloqueante y citás qué parte.
 2. **Criterios de aceptación**: si el cambio agrega o modifica comportamiento, hay criterios escritos como comportamiento observable (no como implementación) y cada uno dice cómo se verifica. Faltan casos borde relevantes (vacío, error, límites, concurrencia, datos inválidos).
 3. **Simplicidad**: hay una alternativa más simple que resuelve el problema completo. Algo que el plan construye ya existe en el código, en la librería estándar o en una dependencia instalada. El plan agrega dependencias nuevas.
 4. **Diseño**:

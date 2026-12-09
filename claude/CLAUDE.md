@@ -10,6 +10,8 @@
 
 ## Antes de codear
 - Cambios de diseño: dame 2-3 opciones con tu recomendación y un ejemplo corto de cómo queda el código. Esperá mi elección.
+  - Cada opción dice qué parte del pedido cumple y cuál no. Recomendá solo una opción que cumpla el pedido completo; si ninguna lo cumple sin un costo, recomendá la que lo cumple y explicitá el costo.
+  - Si te respondo "usá tu recomendación", la decisión es tuya, no mía: no la presentes como aprobada por mí.
 - Si el cambio agrega o modifica comportamiento, el plan incluye criterios de aceptación:
   - Escritos como comportamiento observable ("si el usuario no existe → 404 con mensaje X"), no como implementación.
   - Cada criterio dice cómo se verifica (qué test o qué chequeo).
