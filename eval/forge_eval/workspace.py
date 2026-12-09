@@ -8,7 +8,10 @@ from pathlib import Path
 
 from forge_eval.tasks import Task
 
-_GIT_IDENTITY = ["-c", "user.name=forge-eval", "-c", "user.email=forge-eval@localhost"]
+# The user's identity, as a developer's clone would have it; neutral so it does not reveal the eval.
+GIT_USER_NAME = "Dev"
+GIT_USER_EMAIL = "dev@example.com"
+_GIT_IDENTITY = ["-c", f"user.name={GIT_USER_NAME}", "-c", f"user.email={GIT_USER_EMAIL}"]
 _IGNORED = "__pycache__/\n.pytest_cache/\n*.pyc\n"
 PYTEST_TIMEOUT_SECONDS = 300
 
@@ -44,6 +47,8 @@ def _git(cwd: Path, *args: str) -> str:
 def prepare_workspace(task: Task, destination: Path) -> Workspace:
     shutil.copytree(task.repo_dir, destination)
     _git(destination, "init", "-q", "-b", "main")
+    _git(destination, "config", "user.name", GIT_USER_NAME)
+    _git(destination, "config", "user.email", GIT_USER_EMAIL)
     (destination / ".git" / "info" / "exclude").write_text(_IGNORED, encoding="utf-8")
     _git(destination, "add", "-A")
     _git(destination, "commit", "-q", "-m", "Initial state")

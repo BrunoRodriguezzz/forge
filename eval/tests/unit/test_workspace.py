@@ -1,3 +1,4 @@
+import os
 import subprocess
 from pathlib import Path
 
@@ -26,6 +27,15 @@ def test_workspace_starts_with_a_single_commit_and_no_changes(tmp_path: Path):
     assert _commit_count(workspace.path) == 1
     assert changed_files(workspace) == []
     assert diff_since_start(workspace) == ""
+
+
+def test_the_agent_can_commit_with_the_workspace_git_identity(tmp_path: Path):
+    workspace = prepare_workspace(EDGE_CASES, tmp_path / "ws")
+    (workspace.path / "notes.txt").write_text("x")
+    clean_env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "GIT_CONFIG_NOSYSTEM": "1"}
+    subprocess.run(["git", "add", "-A"], cwd=workspace.path, check=True, env=clean_env)
+    subprocess.run(["git", "commit", "-q", "-m", "agent commit"], cwd=workspace.path, check=True, env=clean_env)
+    assert _commit_count(workspace.path) == 2
 
 
 def test_workspace_never_contains_hidden_tests_or_references(tmp_path: Path):
