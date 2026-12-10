@@ -88,6 +88,13 @@ def test_every_finding_in_a_new_file_is_new(harness: Harness):
     assert [line.split(" ")[1] for line in reported_lines(output)] == ["tests/test_new.py:4"]
 
 
+def test_a_shortcut_must_name_its_limit_and_when_to_upgrade(harness: Harness):
+    harness.write("app.py", "")
+    code = "CACHE = {}  # shortcut: in-memory, move to redis past one worker\nRETRIES = 0  # shortcut: no retries\n"
+    output = harness.edit("app.py", code)
+    assert [line.split(" ")[1:3] for line in reported_lines(output)] == [["app.py:2", "[semgrep/shortcut-without-limit]"]]
+
+
 def test_ruff_runs_only_when_the_project_configures_it(harness: Harness):
     harness.write("legacy.py", "")
     assert harness.edit("legacy.py", "import sys\n") == {}

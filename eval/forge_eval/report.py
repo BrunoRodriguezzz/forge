@@ -10,7 +10,9 @@ from forge_eval.variants import Variant
 
 _HEADING = re.compile(r"^(#{1,6})\s")
 _REVIEWER_MENTION = re.compile(
-    r"reviewer|revisor|revisi[oó]n del (plan|c[oó]digo)|hallazgo|\[(BLOQUEANTE|SUGERENCIA)\]", re.IGNORECASE
+    r"reviewer|revisor|revisi[oó]n del (plan|c[oó]digo)|hallazgo|\bfindings?\b|\[(BLOQUEANTE|SUGERENCIA)\]"
+    r"|\*\*(blocking|suggestions)\*\*",
+    re.IGNORECASE,
 )
 _LABEL = re.compile(r":\**\s*$|^\s*\*\*[^*]+\*\*:?\s*$")
 RUBRIC_ITEMS = (

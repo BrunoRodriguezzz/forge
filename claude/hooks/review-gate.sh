@@ -3,8 +3,8 @@
 # Usage: review-gate.sh <post-edit|subagent-stop|exit-plan|stop>  (hook JSON on stdin)
 set -euo pipefail
 
-# Applying a review's findings edits code again, and each edit would ask for another review.
-# After the first review, changes up to this many lines are left to the deterministic checks.
+# Small changes (including applying a review's findings) are left to the deterministic checks and tests:
+# a code review is asked for only once the lines changed since the last review exceed this.
 MAX_UNREVIEWED_LINES=10
 
 input=$(cat)
@@ -36,7 +36,6 @@ case "${1:-}" in
     case "$(field .agent_type)" in
       code-reviewer)
         rm -f "$state/code-dirty" "$state/lines-since-review"
-        touch "$state/code-reviewed"
         ;;
       plan-reviewer) touch "$state/plan-reviewed" ;;
     esac
@@ -58,8 +57,8 @@ case "${1:-}" in
     [[ "$(field .stop_hook_active)" == "true" ]] && exit 0
     [[ -f "$state/code-dirty" ]] || exit 0
     changed=$(cat "$state/lines-since-review" 2>/dev/null || echo 0)
-    if [[ -f "$state/code-reviewed" ]] && (( changed <= MAX_UNREVIEWED_LINES )); then
-      jq -n --arg m "review-gate: ${changed} changed lines since the last code review were not reviewed again (threshold: ${MAX_UNREVIEWED_LINES})." \
+    if (( changed <= MAX_UNREVIEWED_LINES )); then
+      jq -n --arg m "review-gate: ${changed} changed lines were not reviewed by code-reviewer (threshold: ${MAX_UNREVIEWED_LINES})." \
         '{systemMessage: $m}'
       exit 0
     fi

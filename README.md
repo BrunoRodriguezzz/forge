@@ -13,8 +13,7 @@ Mi harness personal para Claude Code.
 
 ## Cómo funcionan los reviewers
 - `ExitPlanMode` se bloquea hasta que corra `plan-reviewer` (una vez por cada plan presentado).
-- Si se editaron archivos dentro del proyecto, Claude no puede terminar el turno hasta que corra `code-reviewer`.
-- Después de la primera revisión, las ediciones se van sumando. Si superan las 10 líneas, se vuelve a pedir la revisión en el próximo turno. Si no las superan, no se pide y te avisa cuántas líneas quedaron sin revisar; los chequeos deterministas las siguen cubriendo.
+- Las líneas editadas dentro del proyecto se van sumando desde la última revisión. Si superan las 10, Claude no puede terminar el turno hasta que corra `code-reviewer`. Si no, no se pide y te avisa cuántas líneas quedaron sin revisar; los chequeos deterministas y los tests las siguen cubriendo. Así un cambio chico, o aplicar los hallazgos de una revisión, no dispara otra.
 - Los dos reviewers corren con Sonnet.
 - El estado se guarda por sesión en `~/.claude/state/review-gate/`.
 - Requiere `jq`.
@@ -47,7 +46,7 @@ Cuando un error se repite, se convierte en regla en vez de en instrucción:
         - pattern: import smsgateway
         - pattern: from smsgateway import $X
   ```
-- **De cualquier proyecto** → `claude/rules/semgrep/forge.yml` en este repo. Hoy tiene dos: errores silenciados y tests salteados.
+- **De cualquier proyecto** → `claude/rules/semgrep/forge.yml` en este repo. Hoy tiene tres: errores silenciados, tests salteados y comentarios `shortcut:` que no dicen su límite y cuándo revisarlo.
 
 Para probar una regla: `semgrep scan --metrics=off --config <regla> <archivo>`.
 

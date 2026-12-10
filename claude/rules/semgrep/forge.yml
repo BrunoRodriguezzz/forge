@@ -71,3 +71,11 @@ rules:
       - pattern: xdescribe(...)
       - pattern: fit(...)
       - pattern: fdescribe(...)
+
+  - id: shortcut-without-limit
+    message: >-
+      A shortcut comment must name its limit and when to upgrade, so it can be found and revisited:
+      `shortcut: <the limit>, <when to upgrade>`.
+    severity: ERROR
+    languages: [regex]
+    pattern-regex: (#|//|/\*|--)\s*shortcut:(?![^\n]*\S[^\n]*,\s*\S)[^\n]*$

@@ -79,6 +79,11 @@ def test_redact_plan_drops_bold_labels_without_colon_and_keeps_unrelated_reviews
     assert redact_plan(plan) == "# Plan\n\n1. Revisión de los tests existentes\n## Revisión manual\n- abrir la app"
 
 
+def test_redact_plan_drops_findings_reported_in_english():
+    plan = "# Plan\nStep 1\n## Review findings\n**Blocking**\n1. missing caller\n## Steps\n- a blocking call stays"
+    assert redact_plan(plan) == "# Plan\nStep 1\n## Steps\n- a blocking call stays"
+
+
 def test_redact_plan_drops_whole_reviewer_sections():
     plan = "# Plan\n## Pasos\n- uno\n## Hallazgos de la revisión del plan\n- [SUGERENCIA] agregar X\n### Detalle\n- más\n## Riesgos\n- dos"
     assert redact_plan(plan) == "# Plan\n## Pasos\n- uno\n## Riesgos\n- dos"

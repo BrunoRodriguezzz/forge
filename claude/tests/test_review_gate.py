@@ -45,21 +45,17 @@ def lines(count: int) -> str:
     return "\n".join(f"line {n}" for n in range(count))
 
 
-def test_the_first_review_is_required_however_small_the_change(gate: Gate):
-    gate.edit("a", "b")
+def test_a_large_change_needs_a_review(gate: Gate):
+    gate.write(lines(11))
     assert gate.stop()["decision"] == "block"
 
 
-def test_a_small_change_after_a_review_is_not_reviewed_again_and_the_user_is_told(gate: Gate):
-    gate.write(lines(40))
-    gate.code_review()
+def test_a_small_change_is_not_reviewed_and_the_user_is_told(gate: Gate):
     gate.edit(lines(2), lines(3))
-    assert gate.stop() == {
-        "systemMessage": "review-gate: 3 changed lines since the last code review were not reviewed again (threshold: 10)."
-    }
+    assert gate.stop() == {"systemMessage": "review-gate: 3 changed lines were not reviewed by code-reviewer (threshold: 10)."}
 
 
-def test_small_changes_add_up_until_they_need_a_review(gate: Gate):
+def test_small_changes_after_a_review_add_up_until_they_need_a_new_one(gate: Gate):
     gate.write(lines(40))
     gate.code_review()
     gate.edit("a", lines(6))
