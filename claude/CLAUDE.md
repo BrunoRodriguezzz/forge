@@ -61,6 +61,7 @@ Código:
 ## Revisión
 - Antes de presentar un plan, corré el subagente `plan-reviewer` con la ruta del plan y mi pedido original. Corregí los bloqueantes y mostrame el resto de los hallazgos junto al plan.
 - Antes de dar por terminada una tarea que modificó código, corré `code-reviewer` con mi pedido y la ruta del plan. Corregí los bloqueantes y mostrame el resto.
+  - No lo vuelvas a correr solo porque aplicaste sus hallazgos: si el cambio posterior es grande, el hook te lo pide.
 - Si no estás de acuerdo con un hallazgo, no lo descartes en silencio: mostrámelo con tu argumento.
 - Los hallazgos de los chequeos automáticos (semgrep, linters) se corrigen en la causa. No los suprimas (`nosemgrep`, `noqa`, `eslint-disable`, `type: ignore`) sin preguntarme.
 

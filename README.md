@@ -8,12 +8,14 @@ Mi harness personal para Claude Code.
 - `claude/hooks/quality-gate.py`: corre los chequeos deterministas sobre lo que edita Claude → `~/.claude/hooks/`.
 - `claude/rules/semgrep/`: reglas de semgrep propias que aplican en cualquier proyecto → `~/.claude/rules/semgrep/`.
 - `claude/settings.hooks.json`: configuración de los hooks; se combina a mano con `~/.claude/settings.json`.
-- `claude/tests/`: tests de los hooks (`python -m pytest claude/tests`; necesitan semgrep y ruff).
+- `claude/tests/`: tests de los hooks (`python -m pytest claude/tests`; necesitan semgrep, ruff y jq).
 - `eval/`: prueba A/B del harness (con y sin), con foco en el modo plan.
 
 ## Cómo funcionan los reviewers
 - `ExitPlanMode` se bloquea hasta que corra `plan-reviewer` (una vez por cada plan presentado).
-- Si se editaron archivos dentro del proyecto, Claude no puede terminar el turno hasta que corra `code-reviewer`. Si después de la revisión hay más ediciones, se vuelve a pedir en el próximo turno.
+- Si se editaron archivos dentro del proyecto, Claude no puede terminar el turno hasta que corra `code-reviewer`.
+- Después de la primera revisión, las ediciones se van sumando. Si superan las 10 líneas, se vuelve a pedir la revisión en el próximo turno. Si no las superan, no se pide y te avisa cuántas líneas quedaron sin revisar; los chequeos deterministas las siguen cubriendo.
+- Los dos reviewers corren con Sonnet.
 - El estado se guarda por sesión en `~/.claude/state/review-gate/`.
 - Requiere `jq`.
 
