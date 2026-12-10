@@ -7,6 +7,10 @@ Mi harness personal para Claude Code.
 - `claude/hooks/review-gate.sh`: obliga a correr los reviewers → `~/.claude/hooks/`.
 - `claude/hooks/quality-gate.py`: corre los chequeos deterministas sobre lo que edita Claude → `~/.claude/hooks/`.
 - `claude/rules/semgrep/`: reglas de semgrep propias que aplican en cualquier proyecto → `~/.claude/rules/semgrep/`.
+- `claude/skills/`: skills a pedido → `~/.claude/skills/`:
+  - `/forge-review [commit|rama|rango|PR]`: revisa un cambio con `code-reviewer`, con los mismos criterios que la revisión que piden los hooks.
+  - `/forge-audit [carpeta]`: audita todo el repo o una carpeta y lista qué hallazgos podrían pasar a reglas de semgrep.
+  - `/forge-debt`: arma el listado de comentarios `shortcut:` a partir del código, así nunca queda desactualizado.
 - `claude/settings.hooks.json`: configuración de los hooks; se combina a mano con `~/.claude/settings.json`.
 - `claude/tests/`: tests de los hooks (`python -m pytest claude/tests`; necesitan semgrep, ruff y jq).
 - `eval/`: prueba A/B del harness (con y sin), con foco en el modo plan.
@@ -97,4 +101,4 @@ Riesgo sin verificar: cada corrida usa una copia de las credenciales OAuth. Si e
 - Las sesiones interactivas con `CLAUDE_CONFIG_DIR`, que cubren lo que el usuario simulado no mide: preguntar antes de suponer, ofrecer opciones y esperar, y mostrar los hallazgos del reviewer.
 
 ## Créditos
-- La escalera de decisiones de la sección "Diseño" está adaptada de [ponytail](https://github.com/DietrichGebert/ponytail) (MIT).
+- Varias prácticas de `CLAUDE.md`, de los reviewers y las tres skills están adaptadas de [ponytail](https://github.com/DietrichGebert/ponytail) (MIT). El detalle y la licencia están en `NOTICE.md`.
