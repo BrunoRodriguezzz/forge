@@ -11,7 +11,7 @@ Mi harness personal para Claude Code.
   - `/forge-review [commit|rama|rango|PR]`: revisa un cambio con `code-reviewer`, con los mismos criterios que la revisión que piden los hooks.
   - `/forge-audit [carpeta]`: audita todo el repo o una carpeta y lista qué hallazgos podrían pasar a reglas de semgrep.
   - `/forge-debt`: arma el listado de comentarios `shortcut:` a partir del código, así nunca queda desactualizado.
-- `claude/settings.hooks.json`: configuración de los hooks; se combina a mano con `~/.claude/settings.json`.
+- `claude/settings.json`: hooks y permisos; se combina a mano con `~/.claude/settings.json`.
 - `claude/tests/`: tests de los hooks (`python -m pytest claude/tests`; necesitan semgrep, ruff y jq).
 - `eval/`: prueba A/B del harness (con y sin), con foco en el modo plan.
 
@@ -21,6 +21,13 @@ Mi harness personal para Claude Code.
 - Los dos reviewers corren con Sonnet.
 - El estado se guarda por sesión en `~/.claude/state/review-gate/`.
 - Requiere `jq`.
+
+## Permisos
+`claude/settings.json` define permisos que aplican aunque el agente decida otra cosa:
+- **Prohibido (`deny`):** leer secretos (`.env`, `.env.local`, `.env.production`, `*.pem`, `~/.ssh`, `~/.aws`) y hacer force push. `.env.example` se puede leer.
+- **Pregunta antes (`ask`):** `git push`, `git reset --hard`, `git clean`, `rm -r`, instalar dependencias (pip, uv, poetry, npm, pnpm, yarn), `terraform apply` y `kubectl`.
+
+Las reglas de Bash comparan el comienzo del comando, así que no cubren todas las variantes: `git push origin main --force` o `cat .env` no están bloqueados. Son una red, no una garantía.
 
 ## Chequeos deterministas
 `quality-gate.py` corre en cada edición y al terminar el turno:

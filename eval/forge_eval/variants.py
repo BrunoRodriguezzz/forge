@@ -25,7 +25,7 @@ def build_home(variant: Variant, home: Path, harness_dir: Path, credentials: Pat
         shutil.copy2(harness_dir / "hooks" / hook, claude_dir / "hooks" / hook)
     shutil.copytree(harness_dir / "rules", claude_dir / "rules")
     shutil.copytree(harness_dir / "skills", claude_dir / "skills")
-    shutil.copyfile(harness_dir / "settings.hooks.json", claude_dir / "settings.json")
+    shutil.copyfile(harness_dir / "settings.json", claude_dir / "settings.json")
 
 
 def read_credentials(home: Path) -> bytes | None:

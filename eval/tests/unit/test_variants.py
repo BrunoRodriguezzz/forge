@@ -38,7 +38,7 @@ def test_harness_home_holds_exactly_the_harness(tmp_path: Path):
         ".claude/skills/forge-debt/SKILL.md",
         ".claude/settings.json",
     }
-    assert (home / ".claude/settings.json").read_text() == (HARNESS_DIR / "settings.hooks.json").read_text()
+    assert (home / ".claude/settings.json").read_text() == (HARNESS_DIR / "settings.json").read_text()
     assert (home / ".claude/CLAUDE.md").read_text() == (HARNESS_DIR / "CLAUDE.md").read_text()
     assert (home / ".claude/hooks/review-gate.sh").stat().st_mode & stat.S_IXUSR
     assert (home / ".claude/hooks/quality-gate.py").stat().st_mode & stat.S_IXUSR
