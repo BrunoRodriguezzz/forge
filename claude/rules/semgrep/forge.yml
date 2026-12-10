@@ -1,0 +1,73 @@
+# Personal rules checked by hooks/quality-gate.py on every file Claude edits, in any project.
+# Add a rule here when a mistake can repeat across projects; project-specific rules go in the
+# project's .semgrep/ directory or .semgrep.yml.
+rules:
+  - id: silenced-error
+    message: >-
+      The error is silenced: the except block does nothing. Handle it or let it propagate; if it
+      cannot happen, don't catch it.
+    severity: ERROR
+    languages: [python]
+    pattern-either:
+      - pattern: |
+          try:
+            ...
+          except:
+            pass
+      - pattern: |
+          try:
+            ...
+          except $EXC:
+            pass
+      - pattern: |
+          try:
+            ...
+          except $EXC as $ERR:
+            pass
+
+  - id: silenced-error
+    message: >-
+      The error is silenced: the catch block does nothing. Handle it or let it propagate; if it
+      cannot happen, don't catch it.
+    severity: ERROR
+    languages: [javascript, typescript]
+    pattern-either:
+      - pattern: try { ... } catch ($ERR) {}
+      - pattern: try { ... } catch {}
+      - pattern: $PROMISE.catch(() => {})
+      - pattern: $PROMISE.catch(function () {})
+
+  - id: skipped-test
+    message: >-
+      A test is skipped or expected to fail. Never skip or relax a test to make it pass; if the
+      test looks wrong, tell the user.
+    severity: ERROR
+    languages: [python]
+    pattern-either:
+      - pattern: pytest.mark.skip
+      - pattern: pytest.mark.skip(...)
+      - pattern: pytest.mark.skipif(...)
+      - pattern: pytest.mark.xfail
+      - pattern: pytest.mark.xfail(...)
+      - pattern: pytest.skip(...)
+      - pattern: pytest.xfail(...)
+      - pattern: unittest.skip(...)
+      - pattern: unittest.skipIf(...)
+      - pattern: unittest.skipUnless(...)
+      - pattern: unittest.expectedFailure
+      - pattern: $SELF.skipTest(...)
+
+  - id: skipped-test
+    message: >-
+      A test is skipped, focused or left as todo. Never skip or relax a test to make it pass; if
+      the test looks wrong, tell the user.
+    severity: ERROR
+    languages: [javascript, typescript]
+    pattern-either:
+      - pattern: $SUITE.skip(...)
+      - pattern: $SUITE.only(...)
+      - pattern: xit(...)
+      - pattern: xtest(...)
+      - pattern: xdescribe(...)
+      - pattern: fit(...)
+      - pattern: fdescribe(...)

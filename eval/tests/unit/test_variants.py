@@ -31,11 +31,14 @@ def test_harness_home_holds_exactly_the_harness(tmp_path: Path):
         ".claude/agents/plan-reviewer.md",
         ".claude/agents/code-reviewer.md",
         ".claude/hooks/review-gate.sh",
+        ".claude/hooks/quality-gate.py",
+        ".claude/rules/semgrep/forge.yml",
         ".claude/settings.json",
     }
     assert (home / ".claude/settings.json").read_text() == (HARNESS_DIR / "settings.hooks.json").read_text()
     assert (home / ".claude/CLAUDE.md").read_text() == (HARNESS_DIR / "CLAUDE.md").read_text()
     assert (home / ".claude/hooks/review-gate.sh").stat().st_mode & stat.S_IXUSR
+    assert (home / ".claude/hooks/quality-gate.py").stat().st_mode & stat.S_IXUSR
 
 
 def test_credentials_are_private_and_removable(tmp_path: Path):

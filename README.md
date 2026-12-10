@@ -5,7 +5,10 @@ Mi harness personal para Claude Code.
 - `claude/CLAUDE.md`: instrucciones globales → `~/.claude/CLAUDE.md`.
 - `claude/agents/`: subagentes `plan-reviewer` y `code-reviewer` → `~/.claude/agents/`.
 - `claude/hooks/review-gate.sh`: obliga a correr los reviewers → `~/.claude/hooks/`.
+- `claude/hooks/quality-gate.py`: corre los chequeos deterministas sobre lo que edita Claude → `~/.claude/hooks/`.
+- `claude/rules/semgrep/`: reglas de semgrep propias que aplican en cualquier proyecto → `~/.claude/rules/semgrep/`.
 - `claude/settings.hooks.json`: configuración de los hooks; se combina a mano con `~/.claude/settings.json`.
+- `claude/tests/`: tests de los hooks (`python -m pytest claude/tests`; necesitan semgrep y ruff).
 - `eval/`: prueba A/B del harness (con y sin), con foco en el modo plan.
 
 ## Cómo funcionan los reviewers
@@ -13,6 +16,38 @@ Mi harness personal para Claude Code.
 - Si se editaron archivos dentro del proyecto, Claude no puede terminar el turno hasta que corra `code-reviewer`. Si después de la revisión hay más ediciones, se vuelve a pedir en el próximo turno.
 - El estado se guarda por sesión en `~/.claude/state/review-gate/`.
 - Requiere `jq`.
+
+## Chequeos deterministas
+`quality-gate.py` corre en cada edición y al terminar el turno:
+- **semgrep** con las reglas globales (`~/.claude/rules/semgrep/`) y las del proyecto (`.semgrep/` o `.semgrep.yml`).
+- **ruff** si el proyecto lo configura (`[tool.ruff]` en `pyproject.toml`, `ruff.toml` o `.ruff.toml`).
+- **eslint** si el proyecto lo tiene instalado en `node_modules/.bin` y configurado.
+
+Solo cuentan los hallazgos que introdujo la sesión: cada archivo se compara con su contenido antes de la primera edición, así que la deuda existente no bloquea. Mover código tampoco cuenta como hallazgo nuevo.
+- Después de cada edición, Claude ve los hallazgos nuevos de ese archivo.
+- Al terminar el turno, si quedan hallazgos nuevos, no lo deja terminar. Después de 3 intentos se rinde y te los muestra a vos.
+- Si falta una herramienta (por ejemplo, semgrep no está instalado), te avisa una vez por sesión y sigue.
+
+Requiere `python3` y `semgrep` (`pip install semgrep`). ruff y eslint son opcionales y se usan solo donde el proyecto los configura.
+
+### Cómo sumar una regla
+Cuando un error se repite, se convierte en regla en vez de en instrucción:
+- **Del proyecto** → `.semgrep/<tema>.yml` en el repo. Por ejemplo, que solo el adapter importe el SDK:
+  ```yaml
+  rules:
+    - id: sdk-only-in-adapter
+      message: Only notifications.py talks to smsgateway; use the adapter.
+      severity: ERROR
+      languages: [python]
+      paths:
+        exclude: ["/notifications.py"]
+      pattern-either:
+        - pattern: import smsgateway
+        - pattern: from smsgateway import $X
+  ```
+- **De cualquier proyecto** → `claude/rules/semgrep/forge.yml` en este repo. Hoy tiene dos: errores silenciados y tests salteados.
+
+Para probar una regla: `semgrep scan --metrics=off --config <regla> <archivo>`.
 
 ## Prueba con y sin harness (`eval/`)
 
@@ -35,7 +70,7 @@ Al final de cada corrida se miden:
 - Los pasos del modo plan: denegaciones del hook y reviewers.
 - Costo y duración.
 
-Requiere `claude-agent-sdk` y `pytest`. Usa las credenciales de `~/.claude/.credentials.json` o `ANTHROPIC_API_KEY`.
+Requiere `claude-agent-sdk` y `pytest`, y `semgrep` para que la config `harness` corra sus chequeos (sin semgrep solo avisa). Usa las credenciales de `~/.claude/.credentials.json` o `ANTHROPIC_API_KEY`.
 
 ```bash
 cd eval

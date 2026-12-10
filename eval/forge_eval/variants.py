@@ -21,7 +21,9 @@ def build_home(variant: Variant, home: Path, harness_dir: Path, credentials: Pat
     shutil.copyfile(harness_dir / "CLAUDE.md", claude_dir / "CLAUDE.md")
     shutil.copytree(harness_dir / "agents", claude_dir / "agents")
     (claude_dir / "hooks").mkdir()
-    shutil.copy2(harness_dir / "hooks" / "review-gate.sh", claude_dir / "hooks" / "review-gate.sh")
+    for hook in ("review-gate.sh", "quality-gate.py"):
+        shutil.copy2(harness_dir / "hooks" / hook, claude_dir / "hooks" / hook)
+    shutil.copytree(harness_dir / "rules", claude_dir / "rules")
     shutil.copyfile(harness_dir / "settings.hooks.json", claude_dir / "settings.json")
 
 
