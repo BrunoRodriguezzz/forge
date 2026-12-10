@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Runs deterministic checks on the files Claude edits: semgrep rules and the project's linters.
+"""Runs deterministic checks on the files Claude edits: semgrep rules, the project's linters and its fast tests.
 
 Only findings introduced in this session count. Each file is compared with its content before the
-session's first edit of it, so existing debt in the project never blocks the agent.
+session's first edit of it, so existing debt in the project never blocks the agent. The fast tests are
+the command a project declares in .forge.toml ([checks] tests = "..."); they run before finishing a
+turn that changed code.
 
 Usage: quality-gate.py <pre-edit|post-edit|stop>  (hook JSON on stdin)
   pre-edit   saves the file's content before its first edit
@@ -17,6 +19,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -25,6 +28,9 @@ from pathlib import Path
 
 MAX_STOP_BLOCKS = 3
 TOOL_TIMEOUT_SECONDS = 60
+TESTS_TIMEOUT_SECONDS = 300
+TEST_OUTPUT_LINES = 40
+PROJECT_CONFIG = ".forge.toml"
 GLOBAL_SEMGREP_RULES = Path(__file__).resolve().parent.parent / "rules" / "semgrep"
 SEMGREP_SUFFIXES = {
     ".py", ".pyi", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts",
@@ -94,6 +100,20 @@ class Session:
 
     def tracked_files(self) -> list[Path]:
         return [Path(path) for path in self.manifest()]
+
+    def fingerprint(self, files: list[Path]) -> str:
+        digest = hashlib.sha256()
+        for path in sorted(files):
+            digest.update(str(path).encode())
+            digest.update(path.read_bytes() if path.is_file() else b"<absent>")
+        return digest.hexdigest()
+
+    def tests_passed_for(self) -> str | None:
+        marker = self.root / "tests-passed"
+        return marker.read_text() if marker.is_file() else None
+
+    def remember_tests_passed(self, fingerprint: str) -> None:
+        (self.root / "tests-passed").write_text(fingerprint)
 
     def count_stop_block(self) -> int:
         counter = self.root / "stop-blocks"
@@ -263,6 +283,47 @@ def introduced_findings(project: Path, session: Session, files: list[Path]) -> S
     return Scan(introduced, sorted(set(now.problems + before.problems)))
 
 
+@dataclass
+class TestRun:
+    failure: str | None
+    problems: list[str]
+
+
+def project_test_command(project: Path) -> tuple[str | None, list[str]]:
+    config = project / PROJECT_CONFIG
+    if not config.is_file():
+        return None, []
+    try:
+        checks = tomllib.loads(config.read_text(encoding="utf-8")).get("checks", {})
+    except tomllib.TOMLDecodeError as error:
+        return None, [f"{PROJECT_CONFIG} is not valid TOML, its tests did not run: {error}"]
+    command = checks.get("tests") if isinstance(checks, dict) else None
+    return (command, []) if isinstance(command, str) and command.strip() else (None, [])
+
+
+def run_project_tests(project: Path, session: Session, files: list[Path]) -> TestRun:
+    """Runs the project's fast tests unless they already passed with the files as they are now."""
+    command, problems = project_test_command(project)
+    if command is None:
+        return TestRun(None, problems)
+    fingerprint = session.fingerprint(files)
+    if session.tests_passed_for() == fingerprint:
+        return TestRun(None, [])
+    try:
+        result = subprocess.run(command, shell=True, cwd=project, capture_output=True, timeout=TESTS_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired:
+        return TestRun(
+            f"`{command}` did not finish in {TESTS_TIMEOUT_SECONDS}s. The tests in {PROJECT_CONFIG} must be the fast suite; "
+            "tell the user if it is too slow.",
+            [],
+        )
+    if result.returncode == 0:
+        session.remember_tests_passed(fingerprint)
+        return TestRun(None, [])
+    output = (result.stdout + result.stderr).decode(errors="replace").splitlines()[-TEST_OUTPUT_LINES:]
+    return TestRun(f"`{command}` failed (exit code {result.returncode}). Last lines of its output:\n" + "\n".join(output), [])
+
+
 def describe(findings: list[Finding]) -> str:
     return "\n".join(f"- {f.path}:{f.line} [{f.tool}/{f.rule}] {f.message}" for f in findings)
 
@@ -316,22 +377,28 @@ def main(mode: str) -> None:
         if not files:
             return
         result = introduced_findings(project, session, files)
-        problems = session.first_report_of(result.problems)
+        tests = run_project_tests(project, session, files)
+        problems = session.first_report_of(result.problems + tests.problems)
         notice = {"systemMessage": "quality-gate: " + "; ".join(problems)} if problems else {}
-        if not result.findings:
+        failures = []
+        if result.findings:
+            failures.append("Findings from the deterministic checks:\n" + describe(result.findings))
+        if tests.failure:
+            failures.append(f"The project's fast tests ({PROJECT_CONFIG}) fail:\n" + tests.failure)
+        if not failures:
             session.reset_stop_blocks()
             if notice:
                 emit(notice)
             return
         if session.count_stop_block() > MAX_STOP_BLOCKS:
-            emit({"systemMessage": f"quality-gate: findings still open after {MAX_STOP_BLOCKS} attempts:\n" + describe(result.findings)})
+            emit({"systemMessage": f"quality-gate: still failing after {MAX_STOP_BLOCKS} attempts:\n" + "\n\n".join(failures)})
             return
         emit({
             "decision": "block",
-            "reason": "The code changed in this session has findings from the deterministic checks:\n"
-            + describe(result.findings)
-            + "\nFix them before finishing. If you think a rule is wrong here, do not suppress it: "
-            "tell the user which finding and why.",
+            "reason": "The code changed in this session does not pass its checks.\n\n"
+            + "\n\n".join(failures)
+            + "\n\nFix the cause before finishing. Do not suppress a finding, and do not skip, relax or edit a test "
+            "to make it pass. If a failure predates your changes or a rule is wrong here, tell the user instead.",
             **notice,
         })
 

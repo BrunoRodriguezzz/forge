@@ -28,7 +28,7 @@
       {
         "hooks": [
           { "type": "command", "command": "$HOME/.claude/hooks/review-gate.sh stop" },
-          { "type": "command", "command": "$HOME/.claude/hooks/quality-gate.py stop", "timeout": 300 }
+          { "type": "command", "command": "$HOME/.claude/hooks/quality-gate.py stop", "timeout": 600 }
         ]
       }
     ]

@@ -141,7 +141,7 @@ def test_stop_blocks_until_fixed_and_gives_up_after_three_attempts(harness: Harn
         assert harness.hook("stop", stop_hook_active=attempt > 0)["decision"] == "block"
     gave_up = harness.hook("stop", stop_hook_active=True)
     assert "decision" not in gave_up
-    assert "findings still open after 3 attempts" in gave_up["systemMessage"]
+    assert "still failing after 3 attempts" in gave_up["systemMessage"]
     assert harness.hook("stop")["decision"] == "block", "a new turn starts counting again"
     harness.write("app.py", "def legacy():\n    work()\n")
     assert harness.hook("stop", stop_hook_active=True) == {}
@@ -154,3 +154,40 @@ def test_missing_semgrep_is_reported_to_the_user_once(tmp_path: Path):
     assert harness.edit("app.py", SILENCED) == {}
     assert harness.hook("stop") == {"systemMessage": "quality-gate: semgrep is not installed: the semgrep rules were not checked"}
     assert harness.hook("stop") == {}
+
+
+def declare_tests(harness: Harness, command: str) -> None:
+    harness.write(".forge.toml", f"[checks]\ntests = {command!r}\n")
+
+
+def test_failing_project_tests_block_finishing_until_they_pass(harness: Harness):
+    declare_tests(harness, "grep -q fixed app.py || { echo 'expected fixed'; exit 1; }")
+    harness.edit("app.py", "broken\n")
+    output = harness.hook("stop")
+    assert output["decision"] == "block"
+    assert "`grep -q fixed app.py || { echo 'expected fixed'; exit 1; }` failed (exit code 1)" in output["reason"]
+    assert "expected fixed" in output["reason"]
+    harness.write("app.py", "fixed\n")
+    assert harness.hook("stop", stop_hook_active=True) == {}
+
+
+def test_project_tests_do_not_run_again_while_the_files_are_unchanged(harness: Harness):
+    declare_tests(harness, "echo run >> runs.log")
+    harness.edit("app.py", "x = 1\n")
+    assert harness.hook("stop") == {}
+    assert harness.hook("stop") == {}
+    assert (harness.project / "runs.log").read_text() == "run\n"
+    harness.edit("app.py", "x = 2\n")
+    assert harness.hook("stop") == {}
+    assert (harness.project / "runs.log").read_text() == "run\nrun\n"
+
+
+def test_project_tests_run_only_when_the_session_changed_code(harness: Harness):
+    declare_tests(harness, "exit 1")
+    assert harness.hook("stop") == {}
+
+
+def test_an_invalid_project_config_is_reported_to_the_user(harness: Harness):
+    harness.write(".forge.toml", "[checks\n")
+    harness.edit("app.py", "x = 1\n")
+    assert harness.hook("stop")["systemMessage"].startswith("quality-gate: .forge.toml is not valid TOML")

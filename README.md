@@ -33,7 +33,19 @@ Solo cuentan los hallazgos que introdujo la sesión: cada archivo se compara con
 - Al terminar el turno, si quedan hallazgos nuevos, no lo deja terminar. Después de 3 intentos se rinde y te los muestra a vos.
 - Si falta una herramienta (por ejemplo, semgrep no está instalado), te avisa una vez por sesión y sigue.
 
-Requiere `python3` y `semgrep` (`pip install semgrep`). ruff y eslint son opcionales y se usan solo donde el proyecto los configura.
+### Tests rápidos del proyecto
+Si el proyecto declara su comando de tests rápidos en `.forge.toml`, se corre antes de terminar cualquier turno que haya editado código, y si falla no deja terminar:
+
+```toml
+[checks]
+tests = "python -m pytest -q tests/unit"
+```
+
+- Solo se vuelve a correr si cambiaron los archivos desde la última vez que pasó.
+- Tiene un límite de 5 minutos: tiene que ser la suite rápida, no la completa.
+- Si los tests ya fallaban antes de la sesión, el agente tiene que avisarte en vez de arreglar código que no le corresponde. Después de 3 intentos se rinde y te muestra el fallo.
+
+Requiere `python3` (3.11 o más nuevo) y `semgrep` (`pip install semgrep`). ruff y eslint son opcionales y se usan solo donde el proyecto los configura.
 
 ### Cómo sumar una regla
 Cuando un error se repite, se convierte en regla en vez de en instrucción:
