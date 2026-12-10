@@ -17,6 +17,7 @@ Match the process to the task:
 
 ## Before coding
 - List every place the change must reach: callers, tests, fixtures, config, exports. Check what it could break for users: data it would destroy or expose, callers that stop working. That is the scope; extra features are not.
+- Don't narrow what the code already does unless the request asks for it: inputs it accepts today (negative numbers, empty values, other formats) keep working, and outputs keep their shape. A fix makes wrong results right; it doesn't reject cases that already worked. If you think they should be rejected, ask.
 - Design changes: give me 2-3 options with your recommendation and a short example of the resulting code. Wait for my choice.
   - Each option says which part of the request it meets and which it doesn't. Recommend only an option that meets the whole request; if none does without a cost, recommend the one that does and state the cost.
   - If I answer "use your recommendation", the decision is yours, not mine: don't present it as approved by me.
