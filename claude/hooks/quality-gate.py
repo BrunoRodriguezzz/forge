@@ -6,15 +6,18 @@ session's first edit of it, so existing debt in the project never blocks the age
 the command a project declares in .forge.toml ([checks] tests = "..."); they run before finishing a
 turn that changed code.
 
-Usage: quality-gate.py <pre-edit|post-edit|stop>  (hook JSON on stdin)
+Usage: quality-gate.py <pre-edit|post-edit|pre-bash|post-bash|stop>  (hook JSON on stdin)
   pre-edit   saves the file's content before its first edit
   post-edit  reports to Claude the findings the edit introduced
+  pre-bash   in a git project, notes the files that differ from HEAD before a Bash command
+  post-bash  tracks the files the command changed (sed, heredocs, scripts) and reports the findings it introduced
   stop       blocks finishing the turn while introduced findings remain
 """
 
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -28,6 +31,10 @@ from pathlib import Path
 
 MAX_STOP_BLOCKS = 3
 TOOL_TIMEOUT_SECONDS = 60
+GIT_TIMEOUT_SECONDS = 30
+# shortcut: files over 1 MB that a Bash command changes are not tracked, since their original is not copied
+# before every command; upgrade if generated or data files that size need the checks.
+MAX_BASH_SNAPSHOT_BYTES = 1_000_000
 TESTS_TIMEOUT_SECONDS = 300
 TEST_OUTPUT_LINES = 40
 PROJECT_CONFIG = ".forge.toml"
@@ -78,15 +85,16 @@ class Session:
             return {}
         return json.loads(self.manifest_path.read_text(encoding="utf-8"))
 
-    def remember_original(self, path: Path) -> None:
+    def remember_original(self, path: Path, content: bytes | None) -> None:
+        """Keeps `content` (None: the file did not exist) as the file's original, unless it already has one."""
         manifest = self.manifest()
         if str(path) in manifest:
             return
         snapshot = None
-        if path.is_file():
-            snapshot = hashlib.sha256(str(path).encode()).hexdigest()
+        if content is not None:
+            snapshot = path_key(path)
             self.snapshots.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(path, self.snapshots / snapshot)
+            (self.snapshots / snapshot).write_bytes(content)
         manifest[str(path)] = snapshot
         self.root.mkdir(parents=True, exist_ok=True)
         self.manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
@@ -97,6 +105,9 @@ class Session:
 
     def is_tracked(self, path: Path) -> bool:
         return str(path) in self.manifest()
+
+    def bash_dir(self, tool_use_id: str) -> Path:
+        return self.root / "bash" / tool_use_id
 
     def tracked_files(self) -> list[Path]:
         return [Path(path) for path in self.manifest()]
@@ -133,6 +144,18 @@ class Session:
             self.root.mkdir(parents=True, exist_ok=True)
             reported_path.write_text(json.dumps(sorted(reported | set(new))))
         return new
+
+
+def path_key(path: Path) -> str:
+    return hashlib.sha256(str(path).encode()).hexdigest()
+
+
+def content_hash(content: bytes | None) -> str | None:
+    return None if content is None else hashlib.sha256(content).hexdigest()
+
+
+def read_or_none(path: Path) -> bytes | None:
+    return path.read_bytes() if path.is_file() else None
 
 
 def run_tool(command: list[str], cwd: Path, stdin: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
@@ -324,6 +347,93 @@ def run_project_tests(project: Path, session: Session, files: list[Path]) -> Tes
     return TestRun(f"`{command}` failed (exit code {result.returncode}). Last lines of its output:\n" + "\n".join(output), [])
 
 
+def git(project: Path, *args: str) -> bytes | None:
+    """The command's output, or None when it fails or the project is not in a git repository."""
+    try:
+        result = subprocess.run(["git", "-C", str(project), *args], capture_output=True, timeout=GIT_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired:
+        return None
+    return result.stdout if result.returncode == 0 else None
+
+
+@dataclass
+class Worktree:
+    root: Path
+    head: str | None
+    dirty: list[Path]
+
+
+def worktree(project: Path) -> Worktree | None:
+    """The files under the project that differ from HEAD, untracked ones included and ignored ones left out."""
+    top = git(project, "rev-parse", "--show-toplevel")
+    status = git(project, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--", ".")
+    if top is None or status is None:
+        return None
+    root = Path(os.fsdecode(top.strip())).resolve()
+    head = git(project, "rev-parse", "--verify", "-q", "HEAD")
+    entries = iter(os.fsdecode(status).split("\0"))
+    dirty = []
+    for entry in entries:
+        if len(entry) < 4:
+            continue
+        if entry[0] in "RC":
+            next(entries, None)
+        path = root / entry[3:]
+        if path.is_relative_to(project):
+            dirty.append(path)
+    return Worktree(root, head.decode().strip() if head else None, dirty)
+
+
+def remember_dirty_files(project: Path, session: Session, tool_use_id: str) -> None:
+    """Before a Bash command: the hash of every dirty file, and a copy of those the session does not track yet."""
+    tree = worktree(project)
+    if tree is None:
+        return
+    directory = session.bash_dir(tool_use_id)
+    directory.mkdir(parents=True, exist_ok=True)
+    hashes = {}
+    for path in tree.dirty:
+        content = read_or_none(path)
+        hashes[str(path)] = content_hash(content)
+        if content is not None and len(content) <= MAX_BASH_SNAPSHOT_BYTES and not session.is_tracked(path):
+            (directory / path_key(path)).write_bytes(content)
+    (directory / "before.json").write_text(json.dumps({"head": tree.head, "files": hashes}), encoding="utf-8")
+
+
+def track_bash_changes(project: Path, session: Session, tool_use_id: str) -> list[Path]:
+    """After a Bash command: the files it changed. Each one the session did not track yet gets its original."""
+    directory = session.bash_dir(tool_use_id)
+    before_path = directory / "before.json"
+    if not before_path.is_file():
+        return []
+    before = json.loads(before_path.read_text(encoding="utf-8"))
+    tree = worktree(project)
+    changed = []
+    if tree is not None:
+        for path in sorted(set(map(Path, before["files"])) | set(tree.dirty)):
+            content = read_or_none(path)
+            if str(path) in before["files"]:
+                if content_hash(content) == before["files"][str(path)]:
+                    continue
+                copy = directory / path_key(path)
+                too_big = before["files"][str(path)] is not None and not copy.is_file()
+                original = copy.read_bytes() if copy.is_file() else None
+            else:
+                # Clean before the command, so its original is the commit the command started from.
+                rel = path.relative_to(tree.root).as_posix()
+                original = git(project, "show", f"{before['head']}:{rel}") if before["head"] else None
+                if content == original:
+                    continue
+                too_big = False
+            if not session.is_tracked(path):
+                if too_big:
+                    continue
+                session.remember_original(path, original)
+            changed.append(path)
+    shutil.rmtree(directory)
+    return changed
+
+
 def describe(findings: list[Finding]) -> str:
     return "\n".join(f"- {f.path}:{f.line} [{f.tool}/{f.rule}] {f.message}" for f in findings)
 
@@ -342,6 +452,21 @@ def emit(payload: dict) -> None:
     print(json.dumps(payload))
 
 
+def block_introduced(findings: list[Finding], action: str) -> None:
+    emit({
+        "decision": "block",
+        "reason": f"This {action} introduced findings from the deterministic checks:\n"
+        + describe(findings)
+        + "\nFix the cause. Do not suppress a finding (nosemgrep, noqa, eslint-disable) or work around the rule; "
+        "if you think the rule is wrong here, tell the user why.",
+    })
+
+
+def tool_use_id(event: dict) -> str | None:
+    value = event.get("tool_use_id")
+    return value if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_-]+", value) else None
+
+
 def main(mode: str) -> None:
     event = json.load(sys.stdin)
     session_id = event.get("session_id")
@@ -354,7 +479,7 @@ def main(mode: str) -> None:
     if mode == "pre-edit":
         path = edited_file(event, project)
         if path is not None:
-            session.remember_original(path)
+            session.remember_original(path, read_or_none(path))
 
     elif mode == "post-edit":
         path = edited_file(event, project)
@@ -362,17 +487,30 @@ def main(mode: str) -> None:
             return
         result = introduced_findings(project, session, [path])
         if result.findings:
-            emit({
-                "decision": "block",
-                "reason": "This edit introduced findings from the deterministic checks:\n"
-                + describe(result.findings)
-                + "\nFix the cause. Do not suppress a finding (nosemgrep, noqa, eslint-disable) or work around the rule; "
-                "if you think the rule is wrong here, tell the user why.",
-            })
+            block_introduced(result.findings, "edit")
+
+    elif mode == "pre-bash":
+        tool_use = tool_use_id(event)
+        if tool_use is not None:
+            remember_dirty_files(project, session, tool_use)
+
+    elif mode == "post-bash":
+        tool_use = tool_use_id(event)
+        changed = track_bash_changes(project, session, tool_use) if tool_use is not None else []
+        existing = [path for path in changed if path.is_file()]
+        if existing:
+            result = introduced_findings(project, session, existing)
+            if result.findings:
+                block_introduced(result.findings, "command")
 
     elif mode == "stop":
         if not event.get("stop_hook_active"):
             session.reset_stop_blocks()
+        # A snapshot still here belongs to a command whose post-bash did not run (it failed or was denied):
+        # whatever it changed is tracked now, since no tool runs while the turn ends.
+        bash_snapshots = session.root / "bash"
+        for snapshot in sorted(bash_snapshots.iterdir()) if bash_snapshots.is_dir() else []:
+            track_bash_changes(project, session, snapshot.name)
         files = [path for path in session.tracked_files() if path.is_relative_to(project)]
         if not files:
             return

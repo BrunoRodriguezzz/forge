@@ -18,6 +18,8 @@ Mi harness personal para Claude Code.
 ## Cómo funcionan los reviewers
 - `ExitPlanMode` se bloquea hasta que corra `plan-reviewer` (una vez por cada plan presentado).
 - Las líneas editadas dentro del proyecto se van sumando desde la última revisión. Si superan las 10, Claude no puede terminar el turno hasta que corra `code-reviewer`. Si no, no se pide y te avisa cuántas líneas quedaron sin revisar; los chequeos deterministas y los tests las siguen cubriendo. Así un cambio chico, o aplicar los hallazgos de una revisión, no dispara otra.
+- También cuentan las líneas que cambia un comando de Bash (`sed`, un heredoc, un script), si el proyecto es un repo de git: se comparan los archivos antes y después de cada comando. Hacer commit o stage no cuenta como cambio. Fuera de git, los cambios por Bash no se ven.
+- Si Claude intenta terminar sin correr `code-reviewer`, se le vuelve a pedir, aunque otro hook ya haya bloqueado en ese turno. Después de 3 pedidos se rinde y te avisa cuántas líneas quedaron sin revisar.
 - Los dos reviewers corren con Sonnet.
 - El estado se guarda por sesión en `~/.claude/state/review-gate/`.
 - Requiere `jq`.
@@ -36,7 +38,9 @@ Las reglas de Bash comparan el comienzo del comando, así que no cubren todas la
 - **eslint** si el proyecto lo tiene instalado en `node_modules/.bin` y configurado.
 
 Solo cuentan los hallazgos que introdujo la sesión: cada archivo se compara con su contenido antes de la primera edición, así que la deuda existente no bloquea. Mover código tampoco cuenta como hallazgo nuevo.
-- Después de cada edición, Claude ve los hallazgos nuevos de ese archivo.
+
+Los archivos que cambia un comando de Bash se tratan igual que los editados, si el proyecto es un repo de git. Antes de cada comando se guarda cómo estaban los archivos con cambios sin commitear; los que no tenían cambios se comparan con el commit del que partió el comando. Los archivos de más de 1 MB que cambia un comando no se siguen.
+- Después de cada edición o comando de Bash, Claude ve los hallazgos nuevos de los archivos que cambió.
 - Al terminar el turno, si quedan hallazgos nuevos, no lo deja terminar. Después de 3 intentos se rinde y te los muestra a vos.
 - Si falta una herramienta (por ejemplo, semgrep no está instalado), te avisa una vez por sesión y sigue.
 

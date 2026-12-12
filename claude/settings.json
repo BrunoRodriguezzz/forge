@@ -49,6 +49,19 @@
             "command": "$HOME/.claude/hooks/quality-gate.py pre-edit"
           }
         ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$HOME/.claude/hooks/review-gate.sh pre-bash"
+          },
+          {
+            "type": "command",
+            "command": "$HOME/.claude/hooks/quality-gate.py pre-bash"
+          }
+        ]
       }
     ],
     "PostToolUse": [
@@ -62,6 +75,20 @@
           {
             "type": "command",
             "command": "$HOME/.claude/hooks/quality-gate.py post-edit",
+            "timeout": 120
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$HOME/.claude/hooks/review-gate.sh post-bash"
+          },
+          {
+            "type": "command",
+            "command": "$HOME/.claude/hooks/quality-gate.py post-bash",
             "timeout": 120
           }
         ]

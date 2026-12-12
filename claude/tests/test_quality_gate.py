@@ -30,8 +30,8 @@ class Harness:
         self.project.mkdir()
         self.path_env = path_env or os.environ["PATH"]
 
-    def hook(self, mode: str, file: Path | None = None, stop_hook_active: bool = False) -> dict:
-        event = {"session_id": "s1", "cwd": str(self.project), "stop_hook_active": stop_hook_active}
+    def hook(self, mode: str, file: Path | None = None, stop_hook_active: bool = False, **extra) -> dict:
+        event = {"session_id": "s1", "cwd": str(self.project), "stop_hook_active": stop_hook_active, **extra}
         if file is not None:
             event["tool_input"] = {"file_path": str(file)}
         env = {"HOME": str(self.home), "CLAUDE_PROJECT_DIR": str(self.project), "PATH": self.path_env}
@@ -191,3 +191,82 @@ def test_an_invalid_project_config_is_reported_to_the_user(harness: Harness):
     harness.write(".forge.toml", "[checks\n")
     harness.edit("app.py", "x = 1\n")
     assert harness.hook("stop")["systemMessage"].startswith("quality-gate: .forge.toml is not valid TOML")
+
+
+UNUSED_IMPORT = "import os\n\n\ndef main():\n    return 1\n"
+CLEAN = "def main():\n    return 1\n"
+
+
+def git(project: Path, *args: str) -> None:
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=project, check=True, capture_output=True)
+
+
+@pytest.fixture
+def repo(harness: Harness) -> Harness:
+    """A git project whose ruff config makes an unused import a finding, so these tests do not need semgrep."""
+    harness.write("pyproject.toml", "[tool.ruff]\n")
+    harness.write("app.py", CLEAN)
+    git(harness.project, "init", "-q")
+    git(harness.project, "add", "-A")
+    git(harness.project, "commit", "-qm", "init")
+    return harness
+
+
+def run_bash(harness: Harness, command, tool_use_id: str = "toolu_1") -> dict:
+    harness.hook("pre-bash", tool_use_id=tool_use_id)
+    command()
+    return harness.hook("post-bash", tool_use_id=tool_use_id)
+
+
+def test_a_finding_a_bash_command_introduces_is_reported(repo: Harness):
+    output = run_bash(repo, lambda: repo.write("app.py", UNUSED_IMPORT))
+    assert output["decision"] == "block"
+    assert reported_lines(output) == ["- app.py:1 [ruff/F401] `os` imported but unused"]
+
+
+def test_a_finding_in_a_file_a_bash_command_creates_is_reported(repo: Harness):
+    output = run_bash(repo, lambda: repo.write("pkg/new.py", UNUSED_IMPORT))
+    assert reported_lines(output) == ["- pkg/new.py:1 [ruff/F401] `os` imported but unused"]
+
+
+def test_findings_a_file_had_before_the_bash_command_are_not_new(repo: Harness):
+    repo.write("app.py", UNUSED_IMPORT)
+    assert run_bash(repo, lambda: repo.write("app.py", UNUSED_IMPORT + "\n\ndef other():\n    return 2\n")) == {}
+
+
+def test_a_finding_a_bash_command_introduced_blocks_the_stop(repo: Harness):
+    run_bash(repo, lambda: repo.write("app.py", UNUSED_IMPORT))
+    assert repo.hook("stop")["decision"] == "block"
+
+
+def test_files_a_bash_command_changes_run_the_project_tests(repo: Harness):
+    repo.write(".forge.toml", '[checks]\ntests = "exit 3"\n')
+    git(repo.project, "add", "-A")
+    git(repo.project, "commit", "-qm", "tests")
+    run_bash(repo, lambda: repo.write("app.py", CLEAN + "\n\ndef other():\n    return 2\n"))
+    assert "exit code 3" in repo.hook("stop")["reason"]
+
+
+def test_a_bash_command_that_changes_nothing_tracks_nothing(repo: Harness):
+    repo.write(".forge.toml", '[checks]\ntests = "exit 3"\n')
+    repo.write("app.py", UNUSED_IMPORT)
+    run_bash(repo, lambda: (repo.project / "app.py").read_text())
+    assert repo.hook("stop") == {}
+
+
+def test_committing_in_a_bash_command_is_not_a_change(repo: Harness):
+    repo.write(".forge.toml", '[checks]\ntests = "exit 3"\n')
+    repo.write("app.py", UNUSED_IMPORT)
+    run_bash(repo, lambda: git(repo.project, "commit", "-qam", "wip"))
+    assert repo.hook("stop") == {}
+
+
+def test_bash_commands_outside_a_git_repository_are_not_tracked(harness: Harness):
+    harness.write("pyproject.toml", "[tool.ruff]\n")
+    assert run_bash(harness, lambda: harness.write("app.py", UNUSED_IMPORT)) == {}
+
+
+def test_a_bash_command_that_ends_without_post_bash_is_checked_at_the_stop(repo: Harness):
+    repo.hook("pre-bash", tool_use_id="toolu_failed")
+    repo.write("app.py", UNUSED_IMPORT)
+    assert "F401" in repo.hook("stop")["reason"]
