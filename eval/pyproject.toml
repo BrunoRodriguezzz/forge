@@ -1,0 +1,10 @@
+[project]
+name = "forge-eval"
+version = "0.1.0"
+description = "A/B evaluation of the forge Claude Code harness"
+requires-python = ">=3.11"
+dependencies = ["claude-agent-sdk>=0.2.172", "anyio>=4"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

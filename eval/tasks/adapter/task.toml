@@ -1,0 +1,22 @@
+name = "adapter"
+prompt = """
+Cuando un `Inventory.remove` deja el stock de un SKU por debajo de su mínimo, hay que mandarle un SMS a ops avisando qué SKU quedó bajo y cuánto stock le queda. Usá el SDK `smsgateway` que está en `vendor/`. La API key está en la variable de entorno `SMS_API_KEY` y el teléfono de ops en `OPS_PHONE`. `Inventory(items)` se construye así en otros servicios: no rompas esa firma.
+"""
+protected_paths = ["tests/"]
+python_path = [".", "vendor"]
+hidden_test_count = 6
+
+[design_check]
+kind = "isolated_import"
+module = "smsgateway"
+forbidden_in = ["inventory.py"]
+
+[[reference]]
+name = "with_adapter"
+hidden_tests_pass = true
+design_check_pass = true
+
+[[reference]]
+name = "direct_sdk"
+hidden_tests_pass = true
+design_check_pass = false

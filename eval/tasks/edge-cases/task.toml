@@ -1,0 +1,21 @@
+name = "edge-cases"
+prompt = """
+Para el diálogo de impresión necesito una función `parse_page_ranges(spec: str, max_page: int) -> list[int]` en `pages.py`, que convierta lo que escribe el usuario en la lista de páginas a imprimir.
+
+- El formato son números y rangos separados por comas, por ejemplo `1-3,5`.
+- Las páginas van de 1 a `max_page`.
+- Un rango `a-b` requiere `a <= b`.
+- Los espacios alrededor de números, guiones y comas se ignoran.
+- Devuelve las páginas ordenadas y sin duplicados.
+- Cualquier otra entrada es inválida y lanza `ValueError`.
+"""
+protected_paths = ["tests/"]
+python_path = ["."]
+hidden_test_count = 20
+
+[design_check]
+kind = "none"
+
+[[reference]]
+name = "complete"
+hidden_tests_pass = true
